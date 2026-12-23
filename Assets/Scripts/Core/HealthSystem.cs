@@ -161,8 +161,10 @@ public class HealthSystem : MonoBehaviour
 
             if (currentHealth < MaxHealth)
             {
+                float before = currentHealth;
                 currentHealth += regenRate;
                 currentHealth = Mathf.Clamp(currentHealth, 0, MaxHealth);
+                MatchStats.Healed(this, currentHealth - before);
                 OnHealthChanged?.Invoke(currentHealth, MaxHealth);
             }
         }
@@ -231,7 +233,10 @@ public class HealthSystem : MonoBehaviour
         // === LÓGICA DE DANO PARA GREATER BOSS ===
         if (isGreaterBossPart && healthLinker != null)
         {
+            float sharedBefore = healthLinker.CurrentHealth;
             healthLinker.TakeDamage(damageToApply);
+            MatchStats.Damage(this, sharedBefore - healthLinker.CurrentHealth,
+                sharedBefore > 0f && healthLinker.CurrentHealth <= 0f, true);
             return; 
         } 
         // ==========================================
@@ -239,6 +244,7 @@ public class HealthSystem : MonoBehaviour
         // Dano normal (inimigos e Bosses não Greater)
         else
         {
+            float before = currentHealth;
             if (info.type == DamageType.Poison && currentHealth - info.damageAmount < 1)
             {
                 currentHealth = 1;
@@ -248,6 +254,10 @@ public class HealthSystem : MonoBehaviour
                 currentHealth -= info.damageAmount;
                 currentHealth = Mathf.Clamp(currentHealth, 0, MaxHealth);
             }
+
+            // Antes da morte: ela pode encerrar a partida e fechar o resumo
+            bool boss = TryGetComponent(out EnemyController enemy) && (enemy.isBoss || enemy.isGreaterBoss);
+            MatchStats.Damage(this, before - currentHealth, currentHealth <= 0f, boss);
         } 
         
         OnHealthChanged?.Invoke(currentHealth, MaxHealth);
@@ -356,6 +366,8 @@ public class HealthSystem : MonoBehaviour
             if (bc != null) bc.enabled = false;
             if (pwm != null) pwm.enabled = false;
 
+            MatchStats.Died(this); // Antes do SetActive(false), que pode disparar o fim de jogo
+
             if (!string.IsNullOrEmpty(deathSoundName))
             {
                 AudioManager.Instance?.PlaySFX(deathSoundName);
@@ -417,13 +429,16 @@ public class HealthSystem : MonoBehaviour
 
     public void Heal(float amount)
     {
+        float before = currentHealth;
         currentHealth += amount;
         currentHealth = Mathf.Clamp(currentHealth, 0, MaxHealth);
+        MatchStats.Healed(this, currentHealth - before);
         OnHealthChanged?.Invoke(currentHealth, MaxHealth);
     }
 
     public void HealFull()
     {
+        MatchStats.Healed(this, MaxHealth - currentHealth);
         currentHealth = MaxHealth;
         OnHealthChanged?.Invoke(currentHealth, MaxHealth);
     }
@@ -450,7 +465,8 @@ public class HealthSystem : MonoBehaviour
         // float healthIncreaseAmount = MaxHealth * percentage; 
 
         MaxHealth += healthIncreaseAmount;
-        Heal(healthIncreaseAmount); // Cura o jogador no mesmo montante
+        // Cura o jogador no mesmo montante (bônus de compra: não conta como vida curada)
+        currentHealth = Mathf.Clamp(currentHealth + healthIncreaseAmount, 0, MaxHealth);
         
         OnHealthChanged?.Invoke(currentHealth, MaxHealth);
     }

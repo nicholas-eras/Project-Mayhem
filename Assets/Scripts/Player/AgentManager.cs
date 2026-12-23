@@ -69,6 +69,16 @@ public class AgentManager : NetworkBehaviour
     private const string SKIN_PREF_KEY = "Player_ChosenSkinID"; // Chave do PlayerPrefs para skin escolhida
     private bool isSinglePlayer = false; // Flag para saber se foi spawnado pelo SinglePlayerManager
 
+    /// <summary>Vaga no lobby (definida pelo Host ao criar o agente).</summary>
+    public int Slot { get; set; }
+
+    [ClientRpc] // Roda também no Host
+    public void ShowMatchStatsClientRpc(MatchStats.Row[] rows, bool victory, int returnSeconds)
+    {
+        Time.timeScale = 0f; // Pode chegar antes do aviso de fim de jogo do LanSync
+        MatchStatsUI.Show(rows, victory, returnSeconds);
+    }
+
     // --- SPAWN DA RODADA ---
 
     /// <summary>Onde este agente começa cada onda.</summary>

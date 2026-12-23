@@ -233,8 +233,27 @@ public class LanSync : MonoBehaviour
             loadedScenes.Clear();
             trackedSceneManager.OnLoad += OnLoadStarted;
             trackedSceneManager.OnLoadComplete += OnLoadComplete;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            lastTick = int.MinValue;
+            network.NetworkTickSystem.Tick += CheckRepeatedTick;
+#endif
         }
     }
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+    private int lastTick;
+
+    // Diagnóstico do [NT TICK DUPLICATE]: diz se o próprio Netcode está repetindo um tick
+    private void CheckRepeatedTick()
+    {
+        int tick = NetworkManager.Singleton.ServerTime.Tick;
+        if (tick <= lastTick)
+        {
+            Debug.LogWarning($"[LanSync] Tick de rede repetido: {tick} depois de {lastTick} (quadro {Time.frameCount}).");
+        }
+        lastTick = tick;
+    }
+#endif
 
     private AgentManager[] Agents()
     {
@@ -248,6 +267,8 @@ public class LanSync : MonoBehaviour
 
     private void InterpolateRemoteAgents()
     {
+        if (GamePause.IsPaused && IsHosting) return;
+
         float blend = 1f - Mathf.Exp(-20f * Time.unscaledDeltaTime);
         foreach (var pair in remotePositions)
         {
@@ -288,6 +309,7 @@ public class LanSync : MonoBehaviour
             writer.WriteValueSafe(elapsed);
             writer.WriteValueSafe(UpgradeManager.IsShopOpen);
             writer.WriteValueSafe(GameManager.Instance != null && GameManager.Instance.IsGameOver);
+            writer.WriteValueSafe(GamePause.IsPaused);
 
             writer.WriteValueSafe((byte)hostBosses.Count);
             foreach (var boss in hostBosses)
@@ -339,6 +361,7 @@ public class LanSync : MonoBehaviour
         reader.ReadValueSafe(out waveElapsed);
         reader.ReadValueSafe(out bool hostShop);
         reader.ReadValueSafe(out bool hostMatchOver);
+        reader.ReadValueSafe(out bool hostPaused);
 
         ReadBosses(reader);
 
@@ -373,7 +396,10 @@ public class LanSync : MonoBehaviour
             if (hud != null) hud.UpdateWaveCounter(waveName.ToString());
         }
 
+        // Despausa antes e pausa depois: assim o pause guarda o timeScale já atualizado pela loja
+        if (!hostPaused) GamePause.Set(false);
         ApplyMatchState(hostShop, hostMatchOver);
+        if (hostPaused) GamePause.Set(true);
     }
 
     private void ApplyAgent(AgentManager agent, Vector2 position, Vector2 spawn, float health, float maxHealth,
@@ -513,7 +539,7 @@ public class LanSync : MonoBehaviour
         if (agent.TryGetComponent(out PlayerWallet wallet)) wallet.ApplyRemoteSpend(totalSpent);
 
         // Posição de antes da troca de onda desfaria o reset de spawn
-        if (serial == WaveManager.Serial) remotePositions[agent] = position;
+        if (serial == WaveManager.Serial && !GamePause.IsPaused) remotePositions[agent] = position;
     }
 
     /// <summary>Descarta a posição recebida, usado quando o Host reposiciona o agente.</summary>
@@ -538,7 +564,7 @@ public class LanSync : MonoBehaviour
 
     private void OnDamage(ulong sender, FastBufferReader reader)
     {
-        if (!IsHosting) return;
+        if (!IsHosting || GamePause.IsPaused) return;
 
         reader.ReadValueSafe(out ulong id);
         reader.ReadValueSafe(out int index);
@@ -547,7 +573,13 @@ public class LanSync : MonoBehaviour
         if (netObj.GetComponent<PlayerTargetable>() != null) return; // Sem fogo amigo
 
         HealthSystem[] parts = netObj.GetComponentsInChildren<HealthSystem>(true);
-        if (index >= 0 && index < parts.Length) parts[index].TakeDamage(new DamageInfo(amount, DamageType.Standard));
+        if (index < 0 || index >= parts.Length) return;
+
+        NetworkObject shooter = NetworkManager.Singleton.ConnectedClients.TryGetValue(sender, out var client)
+            ? client.PlayerObject : null;
+        MatchStats.Attacker = shooter != null ? shooter.GetComponent<AgentManager>() : null;
+        parts[index].TakeDamage(new DamageInfo(amount, DamageType.Standard));
+        MatchStats.Attacker = null;
     }
 
     // ==================== Efeitos que só existem no Host ====================

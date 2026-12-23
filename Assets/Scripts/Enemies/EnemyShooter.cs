@@ -71,7 +71,7 @@ public class EnemyShooter : NetworkBehaviour
     
     void Update()
     {
-        if (!isNetworkReady)
+        if (!isNetworkReady || GamePause.IsPaused)
         {
             return;
         }
@@ -134,6 +134,7 @@ public class EnemyShooter : NetworkBehaviour
         if (projectilePrefab == null) return;
         // As bocas do chefe atiram por conta própria; no cliente só valem os tiros vindos do Host
         if (LanSync.IsRemoteClient && !LanSync.SpawningRemoteShot) return;
+        if (GamePause.IsPaused && !LanSync.SpawningRemoteShot) return;
 
         GameObject projectileGO = Instantiate(projectilePrefab, position, rotation); 
         LanSync.SendShot(this, position, rotation, speed, lifetime);

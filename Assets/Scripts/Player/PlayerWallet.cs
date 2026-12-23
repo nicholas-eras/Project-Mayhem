@@ -26,6 +26,7 @@ public class PlayerWallet : MonoBehaviour
     {
         if (amount <= 0) return;
         currentMoney += amount;
+        MatchStats.Earned(this, amount);
         OnMoneyChanged?.Invoke(currentMoney);
     }
     

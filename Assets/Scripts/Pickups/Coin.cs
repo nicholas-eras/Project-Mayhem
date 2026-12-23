@@ -48,7 +48,7 @@ public class Coin : MonoBehaviour
     void Update()
     {
         // Se já estamos sendo atraídos ou fomos coletados, não fazemos nada.
-        if (isAttracted || isCollected)
+        if (isAttracted || isCollected || GamePause.IsPaused)
         {
             return;
         }

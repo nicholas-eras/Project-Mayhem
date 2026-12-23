@@ -25,6 +25,9 @@ public class GameManager : MonoBehaviour
     public int[] LastLobbySkinIDs { get; set; } = null;
     public ulong[] LastLobbyClientIds { get; set; } = null;
 
+    private const int STATS_SECONDS = 30; // Tempo para ler as estatísticas antes de voltar sozinho
+    private Coroutine returnRoutine;
+
     private bool isGameOver = false; // Flag interna para evitar múltiplas chamadas
     public bool IsGameOver => isGameOver;
     private bool isRetrying = false; // Flag de segurança para evitar re-trigger do Game Over
@@ -70,6 +73,8 @@ public class GameManager : MonoBehaviour
     void OnSceneLoaded(Scene scene, LoadSceneMode mode)
     {
         Debug.Log($"[GameManager] Cena '{scene.name}' carregada.");
+
+        CancelAutoReturn(); // Senão a contagem de uma partida derruba a seguinte
 
         // Reseta as flags de estado
         isGameOver = false;
@@ -175,11 +180,13 @@ public class GameManager : MonoBehaviour
             {
                 retryButton.SetActive(true);
             }
+            MatchStats.Publish(false, 0);
         }
         else
         {
             Debug.Log("[GameManager] ...Nível normal ou UI nula. Voltando ao menu (delay).");
-            StartCoroutine(LoadMapSelectAfterDelay(2.0f));
+            returnRoutine = StartCoroutine(LoadMapSelectAfterDelay(STATS_SECONDS));
+            MatchStats.Publish(false, STATS_SECONDS);
         }
     }   
 
@@ -194,7 +201,21 @@ public class GameManager : MonoBehaviour
 
         // TODO: Mostrar um painel de Vitória?
 
-        StartCoroutine(LoadMapSelectAfterDelay(5.0f));
+        returnRoutine = StartCoroutine(LoadMapSelectAfterDelay(STATS_SECONDS));
+        MatchStats.Publish(true, STATS_SECONDS);
+    }
+
+    /// <summary>Volta ao lobby mantendo a sala (botão da tela de estatísticas).</summary>
+    public void ReturnToLobby()
+    {
+        CancelAutoReturn();
+        CleanupAndLoadScene(mapSelectSceneName);
+    }
+
+    private void CancelAutoReturn()
+    {
+        if (returnRoutine != null) StopCoroutine(returnRoutine);
+        returnRoutine = null;
     }
 
 

@@ -28,7 +28,7 @@ public class PlayerController : MonoBehaviour
     void Update()
     {
         // *** BLOQUEIO DE INPUT #1: Zera o vetor no Update ***
-        if (UpgradeManager.IsShopOpen || PauseMenu.IsOpen) 
+        if (UpgradeManager.IsShopOpen || PauseMenu.IsOpen || GamePause.IsPaused) 
         {
             // Se a loja está aberta, forçamos o vetor de input a ser zero.
             // Isso anula qualquer input que o JoystickMove possa ter injetado no FixedUpdate anterior.

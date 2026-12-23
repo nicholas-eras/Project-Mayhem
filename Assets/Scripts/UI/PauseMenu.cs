@@ -4,9 +4,34 @@ using UnityEngine.SceneManagement;
 using Unity.Netcode;
 
 /// <summary>
+/// Pause da partida. Só o Host (ou o jogo offline) liga e desliga; os clientes recebem
+/// o estado pelo LanSync. Zera o timeScale e, como Update continua rodando, os scripts
+/// de gameplay também consultam IsPaused.
+/// </summary>
+public static class GamePause
+{
+    public static bool IsPaused { get; private set; }
+    private static float previousTimeScale = 1f;
+
+    public static void Set(bool paused)
+    {
+        if (paused == IsPaused) return;
+        IsPaused = paused;
+        if (paused)
+        {
+            previousTimeScale = Time.timeScale; // 0 se a loja estiver aberta
+            Time.timeScale = 0f;
+        }
+        else Time.timeScale = previousTimeScale;
+    }
+
+    /// <summary>Esquece o pause sem mexer no timeScale (troca de cena ou fim de jogo).</summary>
+    public static void Discard() => IsPaused = false;
+}
+
+/// <summary>
 /// Menu de pause, criado sozinho em qualquer cena de mapa (as que têm MapDataManager).
-/// Só congela o tempo se não houver outros clientes conectados; numa partida com mais
-/// gente o menu abre por cima do jogo, que continua rodando.
+/// No Host o menu pausa a partida para todos; no cliente ele só abre por cima do jogo.
 /// </summary>
 public class PauseMenu : MonoBehaviour
 {
@@ -17,14 +42,14 @@ public class PauseMenu : MonoBehaviour
     private GameObject openButton;
     private GameObject panel;
     private GameObject restartButton;
+    private GameObject resumeButton;
     private Text title;
-    private bool frozeTime;
-    private float previousTimeScale;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
     private static void Register()
     {
         IsOpen = false;
+        GamePause.Discard();
         SceneManager.sceneLoaded -= OnSceneLoaded;
         SceneManager.sceneLoaded += OnSceneLoaded;
     }
@@ -32,6 +57,11 @@ public class PauseMenu : MonoBehaviour
     private static void OnSceneLoaded(Scene scene, LoadSceneMode mode)
     {
         IsOpen = false;
+        if (GamePause.IsPaused)
+        {
+            GamePause.Discard();
+            Time.timeScale = 1f;
+        }
         if (FindObjectOfType<MapDataManager>() == null) return; // Não é um mapa
         if (FindObjectOfType<PauseMenu>() != null) return;
 
@@ -43,12 +73,8 @@ public class PauseMenu : MonoBehaviour
 
     private static bool IsHostOrSolo => !IsOnline || NetworkManager.Singleton.IsHost;
 
-    // Host só com bots conta como solo. IsServer vem antes: clientes não podem ler ConnectedClientsIds.
-    private static bool IsSolo =>
-        !IsOnline || (NetworkManager.Singleton.IsServer && NetworkManager.Singleton.ConnectedClientsIds.Count <= 1);
-
     // Tempo parado sem ser pela loja nem por este menu = tela de vitória ou derrota
-    private bool IsMatchOver => Time.timeScale == 0f && !UpgradeManager.IsShopOpen && !frozeTime;
+    private bool IsMatchOver => Time.timeScale == 0f && !UpgradeManager.IsShopOpen && !GamePause.IsPaused;
 
     private void Awake()
     {
@@ -67,7 +93,7 @@ public class PauseMenu : MonoBehaviour
         var center = new Vector2(0.5f, 0.5f);
         var size = new Vector2(300, 50);
         title = RuntimeUI.CreateText(panel.transform, "", center, new Vector2(0, 100), new Vector2(600, 40));
-        RuntimeUI.CreateButton(panel.transform, "Retomar", center, new Vector2(0, 35), size, Resume);
+        resumeButton = RuntimeUI.CreateButton(panel.transform, "Retomar", center, new Vector2(0, 35), size, Resume).gameObject;
         restartButton = RuntimeUI.CreateButton(panel.transform, "Reiniciar", center, new Vector2(0, -25), size, Restart).gameObject;
         RuntimeUI.CreateButton(panel.transform, "Desistir (seleção de mapa)", center, new Vector2(0, -85), size, Quit);
 
@@ -76,42 +102,47 @@ public class PauseMenu : MonoBehaviour
 
     private void Update()
     {
-        bool matchOver = IsMatchOver;
-        openButton.SetActive(!IsOpen && !matchOver);
+        // Alguém saiu com o jogo pausado e isso encerrou a partida: o fim de jogo manda no timeScale
+        if (GamePause.IsPaused && IsHostOrSolo && GameManager.Instance != null && GameManager.Instance.IsGameOver)
+        {
+            GamePause.Discard();
+        }
 
-        if (IsOpen && matchOver) Close(); // A partida acabou com o menu aberto (só ocorre sem pausa)
-        else if (Input.GetKeyDown(KeyCode.Escape))
+        bool matchOver = IsMatchOver;
+        bool pausedByHost = GamePause.IsPaused && !IsHostOrSolo;
+
+        if (IsOpen && matchOver) Close(); // A partida acabou com o menu aberto
+        else if (Input.GetKeyDown(KeyCode.Escape) && !pausedByHost)
         {
             if (IsOpen) Resume();
             else if (!matchOver) Open();
         }
+
+        openButton.SetActive(!IsOpen && !matchOver && !pausedByHost);
+        panel.SetActive(IsOpen || pausedByHost);
+        if (!panel.activeSelf) return;
+
+        resumeButton.SetActive(!pausedByHost);
+        restartButton.SetActive(IsHostOrSolo);
+        title.text = pausedByHost ? "Pausado pelo Host"
+            : GamePause.IsPaused ? "Pausado" : "Menu (só o Host pausa)";
     }
 
     private void Open()
     {
         IsOpen = true;
-        frozeTime = IsSolo;
-        if (frozeTime)
-        {
-            previousTimeScale = Time.timeScale; // 0 se a loja estiver aberta
-            Time.timeScale = 0f;
-        }
-
-        title.text = frozeTime ? "Pausado" : "Menu (a partida continua)";
-        restartButton.SetActive(IsHostOrSolo);
-        panel.SetActive(true);
+        if (IsHostOrSolo) GamePause.Set(true);
     }
 
     private void Resume()
     {
-        if (frozeTime) Time.timeScale = previousTimeScale;
+        if (IsHostOrSolo) GamePause.Set(false);
         Close();
     }
 
     private void Close()
     {
         IsOpen = false;
-        frozeTime = false;
         panel.SetActive(false);
     }
 
@@ -126,6 +157,7 @@ public class PauseMenu : MonoBehaviour
     private void Leave(string sceneName)
     {
         Close();
+        GamePause.Discard();
         Time.timeScale = 1f;
 
         // Host: o GameManager carrega a cena para todos e mantém a sessão (volta ao lobby).

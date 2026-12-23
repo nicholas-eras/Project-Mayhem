@@ -152,10 +152,7 @@ public class LobbyManager : NetworkBehaviour
             // --- FIM DA SUBSTITUIÇÃO ---
 
             // Escuta por NOVAS conexões de clientes
-            NetworkManager.Singleton.OnClientConnectedCallback -= HandleClientConnected;
-            NetworkManager.Singleton.OnClientConnectedCallback += HandleClientConnected;
-            NetworkManager.Singleton.OnClientDisconnectCallback -= HandleClientDisconnect;
-            NetworkManager.Singleton.OnClientDisconnectCallback += HandleClientDisconnect;
+            SubscribeConnectionCallbacks();
         }
 
         // TODOS (Host e Clientes) se inscrevem no evento de mudança da lista
@@ -181,6 +178,23 @@ public class LobbyManager : NetworkBehaviour
     }
 
     // Sem checar IsHost: durante o Shutdown ele já é falso e a inscrição ficaria para trás
+    private void SubscribeConnectionCallbacks()
+    {
+        UnsubscribeConnectionCallbacks(); // Nunca inscreve duas vezes
+        if (NetworkManager.Singleton == null) return;
+        NetworkManager.Singleton.OnClientConnectedCallback += HandleClientConnected;
+        NetworkManager.Singleton.OnClientDisconnectCallback += HandleClientDisconnect;
+    }
+
+    private void OnEnable()
+    {
+        if (IsSpawned && IsHost) SubscribeConnectionCallbacks(); // Foi desativado e voltou
+    }
+
+    private void OnDisable() => UnsubscribeConnectionCallbacks();
+
+    private void OnApplicationQuit() => UnsubscribeConnectionCallbacks();
+
     private void UnsubscribeConnectionCallbacks()
     {
         if (NetworkManager.Singleton == null) return;
@@ -189,8 +203,14 @@ public class LobbyManager : NetworkBehaviour
     }
 
     // Os callbacks de conexão também disparam no desligamento, com a NetworkList já descartada
-    private bool CanEditSlots => IsSpawned && IsServer && NetworkManager.Singleton != null
-        && !NetworkManager.Singleton.ShutdownInProgress;
+    // No encerramento (inclusive ao sair do Play Mode) o Netcode ainda dispara o callback de
+    // desconexão com tudo marcado como ativo, mas já sem o CustomMessagingManager e sem quem
+    // processa as NetworkVariables: escrever na lista nessa hora estoura NullReferenceException.
+    private bool CanEditSlots => isActiveAndEnabled && IsSpawned && IsServer
+        && NetworkObject != null && NetworkObject.IsSpawned
+        && NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening
+        && !NetworkManager.Singleton.ShutdownInProgress
+        && NetworkManager.Singleton.CustomMessagingManager != null;
 
     // 7. A UI é atualizada SEMPRE que a lista muda
     private void OnNetworkListChanged(NetworkListEvent<LobbySlotData> changeEvent)

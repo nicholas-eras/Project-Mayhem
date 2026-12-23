@@ -30,6 +30,9 @@ public class Projectile : MonoBehaviour
         networkObject = GetComponent<NetworkObject>();
     }
 
+    /// <summary>Quem disparou, para as estatísticas.</summary>
+    public AgentManager Owner { get; set; }
+
     private bool visualOnly;
 
     /// <summary>Cópia de um tiro de outra máquina: voa e some no impacto, sem dano nem efeito.</summary>
@@ -80,7 +83,9 @@ public class Projectile : MonoBehaviour
             {
                 // Inimigos não têm PoisonEffect, então aplicamos dano STANDARD
                 DamageInfo damagePacket = new DamageInfo(damageAmount, DamageType.Standard);
+                MatchStats.Attacker = Owner;
                 enemyHealth.TakeDamage(damagePacket);
+                MatchStats.Attacker = null;
             }
             // Projétil se destrói
             Destroy(gameObject);

@@ -46,7 +46,7 @@ public class BossEyeController : MonoBehaviour
     void Update()
     {
         // Se o Laser estiver ativo (laserAttackRoutine != null), NÃO FAÇA NADA. O Olho está ocupado.
-        if (laserAttackRoutine != null) return;
+        if (GamePause.IsPaused || laserAttackRoutine != null) return;
         
         if (enemyShooter == null || enemyShooter.playerTarget == null) return;
         

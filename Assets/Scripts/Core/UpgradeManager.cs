@@ -203,10 +203,13 @@ public class UpgradeManager : MonoBehaviour
     {
         Debug.Log($"[Bot {botTracker.name}] a verificar a loja...");
         yield return new WaitForSecondsRealtime(botThinkTime); // Pensa por um momento
+        while (GamePause.IsPaused) yield return null;
 
         // Loop: "Enquanto eu tiver dinheiro, continuo a comprar"
         while (botTracker.Wallet.CurrentMoney > 0)
         {
+            while (GamePause.IsPaused) yield return null;
+
             // 1. Encontra o upgrade mais barato que o bot pode comprar
             UpgradeData bestUpgrade = ChooseBestUpgradeForBot(botTracker);
 

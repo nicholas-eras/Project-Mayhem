@@ -100,7 +100,7 @@ public class WeaponController : MonoBehaviour
 
     void Update()
     {
-        if (weaponData == null) return; // Segurança
+        if (weaponData == null || GamePause.IsPaused) return; // Segurança
 
         // Atualiza o alvo mais próximo baseado no alcance calculado
         FindTarget(runtimeRange);
@@ -267,6 +267,7 @@ public class WeaponController : MonoBehaviour
         {
             // Define o dano usando o valor calculado (com bônus)
             projectileScript.SetDamage(runtimeDamage);
+            if (ownerManager != null) projectileScript.Owner = ownerManager.GetComponent<AgentManager>();
             ownerManager?.NotifyShot(this, position, rotation);
             // (Você pode passar outras informações aqui, como quem atirou, etc.)
         }

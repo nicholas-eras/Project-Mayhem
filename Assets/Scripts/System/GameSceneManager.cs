@@ -218,6 +218,7 @@ public class GameSceneManager : MonoBehaviour
         if (netObj != null)
         {
             playerGO.name = $"Player_Client[{clientId}]_Slot[{slotIndex}]";
+            playerGO.GetComponent<AgentManager>().Slot = slotIndex;
             netObj.SpawnAsPlayerObject(clientId, true);
 
             AgentManager agent = playerGO.GetComponent<AgentManager>();
@@ -262,6 +263,7 @@ private void SpawnBotObject(int skinID, Transform spawnPoint, int slotIndex)
         if (netObj != null)
         {
             botGO.name = $"Player_Bot_Slot[{slotIndex}]";
+            botGO.GetComponent<AgentManager>().Slot = slotIndex;
 
             // *** CONFIGURAÇÃO DO BOT ANTES DO SPAWN ***
             AgentManager agent = botGO.GetComponent<AgentManager>();

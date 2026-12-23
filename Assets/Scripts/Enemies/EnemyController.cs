@@ -244,7 +244,7 @@ public class EnemyController : MonoBehaviour
     void Update()
     {
         // No cliente o NetworkTransform manda na posição
-        if (LanSync.IsRemoteClient) return;
+        if (GamePause.IsPaused || LanSync.IsRemoteClient) return;
 
         // Alvo morto ou sumido é trocado na hora; o resto respeita o intervalo
         bool lostTarget = playerTarget != null && !IsValidTarget();
