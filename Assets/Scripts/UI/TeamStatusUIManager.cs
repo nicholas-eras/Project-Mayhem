@@ -29,7 +29,31 @@ public class TeamStatusUIManager : MonoBehaviour
         else
         {
             Instance = this;
+            ConfigureContainer();
         }
+    }
+
+    // 4 colunas compactas no topo da loja, acima das cartas. As margens laterais
+    // deixam livre o botão de pause no canto superior direito.
+    private void ConfigureContainer()
+    {
+        var rect = panelContainer as RectTransform;
+        if (rect == null) return;
+
+        rect.anchorMin = new Vector2(0f, 1f);
+        rect.anchorMax = Vector2.one;
+        rect.pivot = new Vector2(0.5f, 1f);
+        rect.anchoredPosition = new Vector2(0f, -4f);
+        rect.sizeDelta = new Vector2(0f, PlayerStatusUI.PanelHeight);
+
+        var layout = panelContainer.GetComponent<HorizontalLayoutGroup>();
+        if (layout == null) return;
+
+        layout.padding = new RectOffset(60, 60, 0, 0);
+        layout.spacing = 6f;
+        layout.childAlignment = TextAnchor.UpperCenter;
+        layout.childControlWidth = layout.childControlHeight = true;
+        layout.childForceExpandWidth = layout.childForceExpandHeight = false;
     }
 
     /// <summary>

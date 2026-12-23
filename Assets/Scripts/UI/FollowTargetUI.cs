@@ -32,6 +32,8 @@ public class FollowTargetUI : MonoBehaviour
             return;
         }
 
+        transform.SetAsFirstSibling(); // Desenha atrás do HUD, da loja e dos quadros
+
         healthSlider.maxValue = targetHealth.MaxHealth;
         healthSlider.value = targetHealth.CurrentHealth;
 
@@ -69,6 +71,7 @@ public class FollowTargetUI : MonoBehaviour
     {
         if (healthSlider != null)
         {
+            healthSlider.maxValue = max; // Bots também compram vida máxima
             healthSlider.value = current;
         }
     }

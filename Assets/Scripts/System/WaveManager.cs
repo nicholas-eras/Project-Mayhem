@@ -64,7 +64,13 @@ public class WaveManager : MonoBehaviour
     private Vector3 playerBossSpawnPosition = Vector3.zero;
     private GameObject currentBossInstance = null;
     private GameSceneManager gameSceneManager; 
-    private BossUIHealth bossUIHealthScript; // <-- Referência direta para o script da UI
+
+    // Progresso da onda, lido pelo HUD
+    private bool waveRunning;
+    private bool openEndedWave;
+    private int plannedSpawns;
+    private int pendingSpawns;
+    private float waveStartTime;
 
     
     void Start()
@@ -83,16 +89,6 @@ public class WaveManager : MonoBehaviour
         if (UpgradeManager.Instance == null)
             Debug.LogError("WaveManager: UpgradeManager não encontrado na cena!");
 
-        // --- ADICIONADO: Encontra a referência do script da UI ---
-        if (bossHealthUI != null)
-        {
-            bossUIHealthScript = bossHealthUI.GetComponent<BossUIHealth>();
-            if (bossUIHealthScript == null)
-            {
-                Debug.LogError("[WaveManager] O GameObject 'Boss Health UI' foi arrastado, mas falta o script 'BossUIHealth.cs' nele!");
-            }
-        }
-        
         HandleShopClosed();
     }
 
@@ -133,8 +129,23 @@ public class WaveManager : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Falso fora de uma onda (e nos clientes). remaining é -1 quando não dá para contar.
+    /// </summary>
+    public bool TryGetWaveProgress(out int remaining, out int total, out float elapsed)
+    {
+        remaining = -1;
+        total = plannedSpawns;
+        elapsed = Time.time - waveStartTime;
+        if (!isActiveAndEnabled || !waveRunning) return false;
+
+        if (!openEndedWave) remaining = pendingSpawns + FindObjectsOfType<EnemyController>().Length;
+        return true;
+    }
+
     void OnDisable()
     {
+        waveRunning = false;
         if (UpgradeManager.Instance != null)
         {
             UpgradeManager.Instance.OnShopClosed -= HandleShopClosed;
@@ -154,6 +165,7 @@ public class WaveManager : MonoBehaviour
 
         // Para todas as corrotinas (spawners, etc)
         StopAllCoroutines();
+        waveRunning = false;
 
         // 1. Destrói todos os "minions" (EnemyController)
         Debug.Log("[WaveManager] Procurando e destruindo EnemyControllers...");
@@ -333,16 +345,8 @@ public class WaveManager : MonoBehaviour
         // --- LÓGICA DA UI ATUALIZADA ---
         bool isGreaterBossWave = currentWave.enemyGroups.Any(group => group.isGreaterBoss);
         Debug.Log($"[WaveManager] ...Esta é uma onda de Greater Boss? {isGreaterBossWave}");
-        if (bossHealthUI != null)
-        {
-            // Apenas ativa o GameObject. A UI não fará nada até que entreguemos o Linker.
-            Debug.Log($"[WaveManager] ...Ativando o GameObject bossHealthUI ({isGreaterBossWave})");
-            bossHealthUI.SetActive(isGreaterBossWave);
-        }
-        else if (isGreaterBossWave)
-        {
-            Debug.LogWarning("[WaveManager] Esta é uma onda de Greater Boss, mas a referência 'Boss Health UI' não foi definida no Inspector!");
-        }
+        // O painel antigo da cena fica desligado: o PlayerHUDUI desenha as barras de todos os chefes
+        if (bossHealthUI != null) bossHealthUI.SetActive(false);
         // --- FIM DA LÓGICA DA UI ---
 
 
@@ -355,8 +359,16 @@ public class WaveManager : MonoBehaviour
         
        
         Debug.Log($"[WaveManager] ...Invocando evento OnNewWaveStarted (Onda: {currentWave.waveName})");
-        OnNewWaveStarted?.Invoke(currentWave.waveName ?? $"Onda {currentWaveIndex + 1}");
+        OnNewWaveStarted?.Invoke(string.IsNullOrWhiteSpace(currentWave.waveName) ? $"Onda {currentWaveIndex + 1}" : currentWave.waveName);
         
+        // Mesma conta que SpawnEnemyGroup faz
+        plannedSpawns = currentWave.enemyGroups.Sum(group => group.isBossGroup ? 1
+            : Mathf.Max(0, group.count) * (group.scaleHealthInsteadOfQuantity ? 1 : playerCount));
+        pendingSpawns = plannedSpawns;
+        openEndedWave = currentWave.enemyGroups.Any(group => group.isGreaterBoss || (!group.isBossGroup && group.count <= 0));
+        waveStartTime = Time.time;
+        waveRunning = true;
+
         List<Coroutine> runningSpawners = new List<Coroutine>();
         foreach (var group in currentWave.enemyGroups)
         {
@@ -374,6 +386,7 @@ public class WaveManager : MonoBehaviour
             yield return null;
         }
         currentBossInstance = null;
+        waveRunning = false;
         Debug.Log("[WaveManager] ...Todos os EnemyControllers foram destruídos. Onda terminada.");
 
         Coin[] remainingCoins = FindObjectsOfType<Coin>();
@@ -440,6 +453,7 @@ public class WaveManager : MonoBehaviour
             Debug.Log($"[WaveManager] !! SPAWNANDO GRUPO DE BOSS: {group.enemyPrefab.name} !!");
             spawnPosition = waves[currentWaveIndex].bossFixedSpawnPosition;
             currentBossInstance = SpawnEnemy(group.enemyPrefab, spawnPosition, baseHealthMultiplier); 
+            pendingSpawns--;
             yield break;
         }
 
@@ -481,6 +495,7 @@ public class WaveManager : MonoBehaviour
                 }
 
                 SpawnEnemy(group.enemyPrefab, spawnPosition, groupHealthMultiplier);
+                pendingSpawns--;
                 yield return new WaitForSeconds(group.spawnInterval);
             }
         }
@@ -529,16 +544,8 @@ public class WaveManager : MonoBehaviour
         {
             Debug.LogWarning($"[WaveManager] !! Um BossHealthLinker (ID: {newLinker.GetInstanceID()}) foi encontrado no prefab spawnado!");
             
-            if (bossUIHealthScript != null)
-            {
-                // !! ENTREGA O LINKER DIRETAMENTE PARA A UI !!
-                Debug.Log("[WaveManager] ...Entregando este NOVO linker para o bossUIHealthScript.");
-                bossUIHealthScript.Initialize(newLinker);
-            }
-            else
-            {
-                Debug.LogError("[WaveManager] ...Spawnou um Boss com Linker, mas a referência 'bossUIHealthScript' é NULA! A UI de vida não vai funcionar.");
-            }
+            BossHealthLinker linker = newLinker;
+            PlayerHUDUI.TrackBoss(linker, "Wall of Flesh", () => linker.CurrentHealth, () => linker.initialTotalHealth);
         }
         // --- FIM DA NOVA LÓGICA DE CONEXÃO ---
 

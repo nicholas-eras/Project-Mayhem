@@ -2,6 +2,7 @@ using UnityEngine;
 using UnityEngine.Events;
 using System.Collections;
 using System.Collections.Generic;
+using Unity.Netcode;
 
 public class HealthSystem : MonoBehaviour
 {
@@ -97,7 +98,7 @@ public class HealthSystem : MonoBehaviour
         EnemyController controller = GetComponent<EnemyController>();
         if (controller != null && controller.isBoss)
         {
-            SetupBossHealthBar(controller);
+            SetupBossHealthBar();
         }
     }
 
@@ -181,21 +182,13 @@ public class HealthSystem : MonoBehaviour
         Heal((float)amount); // Reutiliza a outra função Heal
     }
 
-    private void SetupBossHealthBar(EnemyController controller)
+    private void SetupBossHealthBar()
     {
-        if (controller.worldHealthBarPrefab == null || controller.healthBarMountPoint == null)
-        {
-            Debug.LogError("Configuração da barra de vida do chefe está incompleta para: " + name);
-            return;
-        }
+        // A vida não é sincronizada: no cliente a barra ficaria parada em 100%
+        NetworkManager network = NetworkManager.Singleton;
+        if (network != null && network.IsListening && !network.IsServer) return;
 
-        GameObject barInstance = Instantiate(controller.worldHealthBarPrefab, controller.healthBarMountPoint);
-        WorldHealthBar healthBar = barInstance.GetComponentInChildren<WorldHealthBar>();
-        
-        if (healthBar != null)
-        {
-            OnHealthChanged += healthBar.UpdateHealth; 
-        }
+        PlayerHUDUI.TrackBoss(this, name.Replace("(Clone)", ""), () => currentHealth, () => MaxHealth);
     }
 
     public void TakeDamage(DamageInfo info, GameObject damageSource = null)

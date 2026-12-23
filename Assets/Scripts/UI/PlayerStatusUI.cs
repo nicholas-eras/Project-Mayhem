@@ -23,7 +23,11 @@ public class PlayerStatusUI : MonoBehaviour
     [SerializeField] private float uiWeaponRadius = 100f;
     [SerializeField] private Vector2 uiIconSize = new Vector2(16, 16);
 
+    public const float PanelHeight = 160f;
+    private const float PanelWidth = 165f;
+
     // --- Referências locais ---
+    private TextMeshProUGUI nameText;
     private AgentManager targetAgent;
     private PlayerController playerController;
     private HealthSystem healthSystem;
@@ -62,7 +66,53 @@ public class PlayerStatusUI : MonoBehaviour
         // (Será movida para o UpdateDisplay)
 
         // 4. Faz a primeira atualização
+        ApplyLayout();
         UpdateDisplay();
+    }
+
+    /// <summary>
+    /// Monta o quadro: retrato, nome e HP no topo, e um atributo por linha abaixo.
+    /// Feito por código porque o painel nasce dentro da loja, ainda desativada.
+    /// </summary>
+    private void ApplyLayout()
+    {
+        var size = gameObject.AddComponent<LayoutElement>();
+        size.preferredWidth = PanelWidth;
+        size.preferredHeight = PanelHeight;
+
+        // Fundo escuro: o texto branco sumia no fundo branco do prefab
+        if (TryGetComponent(out Image background)) background.color = new Color(0.08f, 0.08f, 0.11f, 1f);
+
+        var topLeft = new Vector2(0f, 1f);
+        if (playerSpriteImage != null)
+            RuntimeUI.Place(playerSpriteImage.rectTransform, topLeft, new Vector2(6, -6), new Vector2(52, 52));
+
+        if (healthMaxText == null) return;
+
+        var stats = (RectTransform)healthMaxText.transform.parent;
+        stats.anchorMin = Vector2.zero;
+        stats.anchorMax = Vector2.one;
+        stats.offsetMin = new Vector2(8, 6);
+        stats.offsetMax = new Vector2(-6, -62);
+        if (stats.TryGetComponent(out VerticalLayoutGroup layout)) layout.childForceExpandHeight = true;
+
+        // O HP sai da lista e vai para o topo, ao lado do retrato
+        var headerSize = new Vector2(PanelWidth - 68, 24);
+        healthMaxText.transform.SetParent(transform, false);
+        RuntimeUI.Place(healthMaxText.rectTransform, topLeft, new Vector2(62, -32), headerSize);
+        RuntimeUI.FitText(healthMaxText, 10, 16, TextAlignmentOptions.MidlineLeft);
+        healthMaxText.fontStyle = FontStyles.Bold;
+
+        nameText = new GameObject("Nome", typeof(TextMeshProUGUI)).GetComponent<TextMeshProUGUI>();
+        nameText.transform.SetParent(transform, false);
+        nameText.font = healthMaxText.font;
+        RuntimeUI.Place(nameText.rectTransform, topLeft, new Vector2(62, -8), headerSize);
+        RuntimeUI.FitText(nameText, 10, 15, TextAlignmentOptions.MidlineLeft);
+
+        foreach (var text in new[] { regenRateText, invulnTimeText, speedText, damageText, fireRateText, rangeText })
+        {
+            if (text != null) RuntimeUI.FitText(text, 10, 13, TextAlignmentOptions.MidlineLeft);
+        }
     }
 
     /// <summary>
@@ -111,7 +161,18 @@ public class PlayerStatusUI : MonoBehaviour
         if (healthSystem != null)
         {
             // ... (o seu código original de stats)
-            if (healthMaxText != null) healthMaxText.text = $"VIDA MÁX: {healthSystem.MaxHealth.ToString("F0")}";
+            if (healthMaxText != null)
+            {
+                healthMaxText.text = $"HP {Mathf.Ceil(healthSystem.CurrentHealth)}/{Mathf.Ceil(healthSystem.MaxHealth)}";
+                bool isLow = healthSystem.CurrentHealth <= healthSystem.MaxHealth * 0.3f;
+                healthMaxText.color = isLow ? new Color(1f, 0.4f, 0.4f) : new Color(0.55f, 1f, 0.55f);
+            }
+            if (nameText != null)
+            {
+                int slot = transform.GetSiblingIndex() + 1;
+                if (targetAgent.IsPlayerBot()) nameText.text = $"Bot {slot}";
+                else nameText.text = targetAgent.IsOwner ? "Você" : $"Jogador {slot}";
+            }
             if (regenRateText != null) regenRateText.text = $"REGEN: +{healthSystem.regenRate.ToString("F1")}/s";
             if (invulnTimeText != null) invulnTimeText.text = $"INVULN: {healthSystem.damageCooldown.ToString("F2")}s";
         }
@@ -132,7 +193,7 @@ public class PlayerStatusUI : MonoBehaviour
             if (mainWeapon != null && mainWeapon.weaponData != null)
             {
                 if (damageText != null) damageText.text = $"DANO: {mainWeapon.weaponData.damage.ToString("F1")}";
-                if (fireRateText != null) fireRateText.text = $"CADÊNCIA: {mainWeapon.weaponData.fireRateInterval.ToString("F2")} TPS";
+                if (fireRateText != null) fireRateText.text = $"CADÊNCIA: {mainWeapon.weaponData.fireRateInterval.ToString("F2")}s";
                 if (rangeText != null) rangeText.text = $"ALCANCE: {mainWeapon.weaponData.range.ToString("F1")}";
             }
             else

@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Events;
+using UnityEngine.UI;
 using System.Linq; // <-- ADICIONE O LINQ
 using System.Collections; // <-- ADICIONE O COLLECTIONS
 using Unity.Netcode; // <-- ADICIONE O NETCODE
@@ -88,6 +89,7 @@ public class UpgradeManager : MonoBehaviour
         Time.timeScale = 0f;
         upgradePanel.SetActive(true);
         IsShopOpen = true;
+        StyleShop();
         
         if (movementInputScript != null)
         {
@@ -119,6 +121,75 @@ public class UpgradeManager : MonoBehaviour
         // --- FIM DA LÓGICA DOS BOTS ---
     }
     
+    private Button rerollButton;
+
+    // Os botões do prefab têm 40x10 com escala (4,3) e fonte 4: o texto era esticado e borrava.
+    private void StyleShopButtons()
+    {
+        foreach (Button button in upgradePanel.GetComponentsInChildren<Button>(true))
+        {
+            if (button.onClick.GetPersistentEventCount() == 0) continue;
+
+            string method = button.onClick.GetPersistentMethodName(0);
+            bool isReroll = method == nameof(AtualizarOpcoes);
+            if (!isReroll && method != nameof(CloseShop)) continue;
+
+            var rect = (RectTransform)button.transform;
+            rect.localScale = Vector3.one;
+            rect.sizeDelta = new Vector2(170f, 28f);
+            rect.anchoredPosition = new Vector2(rect.anchoredPosition.x, 2f);
+
+            Text label = button.GetComponentInChildren<Text>(true);
+            if (label == null) continue;
+
+            label.fontSize = 16;
+            label.fontStyle = FontStyle.Bold;
+            label.resizeTextForBestFit = true;
+            label.resizeTextMinSize = 11;
+            label.resizeTextMaxSize = 16;
+
+            if (isReroll)
+            {
+                rerollButton = button;
+                label.text = $"+Upgrades: {rerollCost} moedas";
+            }
+        }
+    }
+
+    // Mostra, sem precisar clicar, o que o jogador consegue pagar.
+    private void RefreshAffordability()
+    {
+        int money = localHumanPlayerTracker.Wallet.CurrentMoney;
+
+        foreach (UpgradeCardUI card in cardContainer.GetComponentsInChildren<UpgradeCardUI>())
+        {
+            card.SetAffordable(money >= localHumanPlayerTracker.GetCurrentCost(card.CurrentUpgrade));
+        }
+
+        if (rerollButton == null) return;
+
+        bool canReroll = money >= rerollCost;
+        RuntimeUI.SetAffordable(rerollButton, canReroll);
+        Text label = rerollButton.GetComponentInChildren<Text>(true);
+        if (label != null) label.color = canReroll ? new Color(0.2f, 0.2f, 0.2f) : new Color(0.55f, 0f, 0f);
+    }
+
+    // Escurece o jogo atrás da loja e mantém as cartas abaixo dos quadros dos jogadores.
+    private void StyleShop()
+    {
+        if (upgradePanel.TryGetComponent(out Image dim)) dim.color = new Color(0.02f, 0.02f, 0.04f, 0.92f);
+        StyleShopButtons();
+
+        var cards = cardContainer as RectTransform;
+        if (cards == null) return;
+
+        cards.anchorMin = Vector2.zero;
+        cards.anchorMax = Vector2.one;
+        cards.offsetMin = new Vector2(0f, 32f); // Acima dos botões da loja
+        cards.offsetMax = new Vector2(0f, -(PlayerStatusUI.PanelHeight + 6f));
+        if (cards.TryGetComponent(out HorizontalLayoutGroup layout)) layout.childAlignment = TextAnchor.MiddleCenter;
+    }
+
     /// <summary>
     /// Lógica de IA para um Bot comprar upgrades.
     /// Usa WaitForSecondsRealtime para rodar com o Time.timeScale = 0
@@ -228,6 +299,7 @@ public class UpgradeManager : MonoBehaviour
             UpdateAllVisibleCardCosts(upgrade.type, localHumanPlayerTracker);
             
             Destroy(cardUI.gameObject);
+            RefreshAffordability();
         }
         else
         {
@@ -275,6 +347,8 @@ public class UpgradeManager : MonoBehaviour
                 cardUI.Setup(upgrade, this, dynamicCost);
             }
         }
+
+        RefreshAffordability();
     }
 
     // --- ApplyUpgrade() REMOVIDO DAQUI ---
