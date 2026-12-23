@@ -19,6 +19,7 @@ public class ConnectionManager : MonoBehaviour
         manager.ConnectionApprovalCallback += ApproveConnection;
 
         if (GetComponent<LanSync>() == null) gameObject.AddComponent<LanSync>();
+        if (GetComponent<LanDiscovery>() == null) gameObject.AddComponent<LanDiscovery>();
     }
 
     private void ApproveConnection(NetworkManager.ConnectionApprovalRequest request, NetworkManager.ConnectionApprovalResponse response)

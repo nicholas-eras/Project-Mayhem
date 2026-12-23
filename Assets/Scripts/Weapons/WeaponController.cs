@@ -20,6 +20,14 @@ public class WeaponController : MonoBehaviour
     [Header("Configuração de Alvo")]
     [SerializeField] private LayerMask enemyLayer;
 
+    /// <summary>Arma de outra máquina: só mira, quem atira e causa dano é o dono.</summary>
+    public bool VisualOnly { get; set; }
+
+    // Valores realmente usados no disparo
+    public float Damage => runtimeDamage;
+    public float ShotsPerSecond => runtimeShotsPerSecond;
+    public float Range => runtimeRange;
+
     // --- VARIÁVEIS INTERNAS ---
     private Transform currentTarget; // Inimigo mais próximo no alcance
     private float fireTimer;         // Contador para o próximo tiro
@@ -98,6 +106,7 @@ public class WeaponController : MonoBehaviour
         FindTarget(runtimeRange);
         // Rotaciona a arma para mirar no alvo
         AimWeapon();
+        if (VisualOnly) return;
 
         // Lógica de disparo baseada no tipo da arma
         if (weaponData.fireType != WeaponFireType.Constant)
@@ -258,6 +267,7 @@ public class WeaponController : MonoBehaviour
         {
             // Define o dano usando o valor calculado (com bônus)
             projectileScript.SetDamage(runtimeDamage);
+            ownerManager?.NotifyShot(this, position, rotation);
             // (Você pode passar outras informações aqui, como quem atirou, etc.)
         }
         else

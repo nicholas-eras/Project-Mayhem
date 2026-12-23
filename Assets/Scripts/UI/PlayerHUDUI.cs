@@ -81,6 +81,7 @@ public class PlayerHUDUI : MonoBehaviour
 
         if (waveCounterText != null)
         {
+            RuntimeUI.AdaptCanvas(waveCounterText.canvas.rootCanvas.GetComponent<CanvasScaler>());
             RuntimeUI.FitText(waveCounterText, 16, 40, TextAlignmentOptions.Center);
             PlaceWaveCounter(false);
 

@@ -173,36 +173,17 @@ public class PlayerStatusUI : MonoBehaviour
                 if (targetAgent.IsPlayerBot()) nameText.text = $"Bot {slot}";
                 else nameText.text = targetAgent.IsOwner ? "Você" : $"Jogador {slot}";
             }
-            if (regenRateText != null) regenRateText.text = $"REGEN: +{healthSystem.regenRate.ToString("F1")}/s";
-            if (invulnTimeText != null) invulnTimeText.text = $"INVULN: {healthSystem.damageCooldown.ToString("F2")}s";
         }
 
-        // 2. STATS DE MOVIMENTO (PlayerController)
-        if (playerController != null)
-        {
-            if (speedText != null) speedText.text = $"VELOCIDADE: {playerController.currentMoveSpeed.ToString("F2")}x";
-        }
+        // 2. ATRIBUTOS COM UPGRADES (os dos outros vêm do dono pela rede)
+        AgentStats stats = targetAgent.CurrentStats();
 
-        // 3. STATS DE ARMAS (Textos da Arma Principal)
-        if (weaponManager != null)
-        {
-            // ... (o seu código original de stats de armas)
-            GameObject mainWeaponGO = weaponManager.GetEquippedWeapon(0);
-            WeaponController mainWeapon = (mainWeaponGO != null) ? mainWeaponGO.GetComponent<WeaponController>() : null;
-
-            if (mainWeapon != null && mainWeapon.weaponData != null)
-            {
-                if (damageText != null) damageText.text = $"DANO: {mainWeapon.weaponData.damage.ToString("F1")}";
-                if (fireRateText != null) fireRateText.text = $"CADÊNCIA: {mainWeapon.weaponData.fireRateInterval.ToString("F2")}s";
-                if (rangeText != null) rangeText.text = $"ALCANCE: {mainWeapon.weaponData.range.ToString("F1")}";
-            }
-            else
-            {
-                if (damageText != null) damageText.text = "DANO: N/A";
-                if (fireRateText != null) fireRateText.text = "CADÊNCIA: N/A";
-                if (rangeText != null) rangeText.text = "ALCANCE: N/A";
-            }
-        }
+        if (regenRateText != null) regenRateText.text = $"REGEN: +{stats.regen:F1}/s";
+        if (invulnTimeText != null) invulnTimeText.text = $"INVULN: {stats.invulnerability:F2}s";
+        if (speedText != null) speedText.text = $"VELOCIDADE: {stats.speed:F2}x";
+        if (damageText != null) damageText.text = stats.hasWeapon ? $"DANO: {stats.damage:F1}" : "DANO: N/A";
+        if (fireRateText != null) fireRateText.text = stats.hasWeapon ? $"CADÊNCIA: {stats.fireRate:F2}/s" : "CADÊNCIA: N/A";
+        if (rangeText != null) rangeText.text = stats.hasWeapon ? $"ALCANCE: {stats.range:F1}" : "ALCANCE: N/A";
 
         // 4. ATUALIZA O VISUAL DAS ARMAS
         UpdateWeaponIcons();

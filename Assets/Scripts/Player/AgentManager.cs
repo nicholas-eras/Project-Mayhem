@@ -2,6 +2,7 @@ using UnityEngine;
 using Unity.Netcode; // Essencial para qualquer script de rede
 
 using Unity.Netcode.Components;
+using Unity.Collections;
 
 /// <summary>
 /// O "cérebro" do prefab de jogador/bot (PlayerAgent).
@@ -44,6 +45,25 @@ public class AgentManager : NetworkBehaviour
         NetworkVariableReadPermission.Everyone,
         NetworkVariableWritePermission.Server
     );
+
+    /// <summary>
+    /// Nomes dos prefabs das armas equipadas, separados por '|'. Quem escreve é o dono
+    /// (o próprio jogador, ou o Host no caso dos bots), porque é ele quem compra na loja.
+    /// </summary>
+    public NetworkVariable<FixedString512Bytes> Loadout = new NetworkVariable<FixedString512Bytes>(
+        default,
+        NetworkVariableReadPermission.Everyone,
+        NetworkVariableWritePermission.Owner
+    );
+
+    /// <summary>Atributos com upgrades, escritos pelo dono.</summary>
+    public NetworkVariable<AgentStats> Stats = new NetworkVariable<AgentStats>(
+        default,
+        NetworkVariableReadPermission.Everyone,
+        NetworkVariableWritePermission.Owner
+    );
+
+    private float nextStatsUpdate;
 
     // --- VARIÁVEIS LOCAIS ---
     private const string SKIN_PREF_KEY = "Player_ChosenSkinID"; // Chave do PlayerPrefs para skin escolhida
@@ -104,6 +124,22 @@ public class AgentManager : NetworkBehaviour
     public override void OnNetworkSpawn()
     {
         base.OnNetworkSpawn();
+
+        // Antes de qualquer arma ser equipada, para nenhuma passar sem ser publicada
+        if (TryGetComponent(out PlayerWeaponManager weapons))
+        {
+            if (IsOwner)
+            {
+                weapons.OnWeaponsChanged += PublishLoadout;
+                weapons.OnShot += PublishShot;
+                PublishLoadout();
+            }
+            else
+            {
+                Loadout.OnValueChanged += OnLoadoutChanged;
+                OnLoadoutChanged(default, Loadout.Value);
+            }
+        }
 
         // Diz ao Gestor de UI LOCAL para criar um painel de status para mim
         if (TeamStatusUIManager.Instance != null)
@@ -222,6 +258,13 @@ public class AgentManager : NetworkBehaviour
     {
         base.OnNetworkDespawn();
 
+        Loadout.OnValueChanged -= OnLoadoutChanged;
+        if (TryGetComponent(out PlayerWeaponManager weapons))
+        {
+            weapons.OnWeaponsChanged -= PublishLoadout;
+            weapons.OnShot -= PublishShot;
+        }
+
         // Diz ao Gestor de UI LOCAL para destruir o meu painel de status
         if (TeamStatusUIManager.Instance != null)
         {
@@ -234,6 +277,112 @@ public class AgentManager : NetworkBehaviour
             SkinID.OnValueChanged -= OnSkinChanged;
             IsBot.OnValueChanged -= OnControllerChanged;
         }
+    }
+
+    // --- ATRIBUTOS PARA O QUADRO DE STATUS ---
+
+    void Update()
+    {
+        // Tempo real: as compras acontecem com o jogo pausado. Valor igual não é reenviado.
+        if (!IsSpawned || !IsOwner || Time.unscaledTime < nextStatsUpdate) return;
+        nextStatsUpdate = Time.unscaledTime + 0.25f;
+        Stats.Value = ReadLocalStats();
+    }
+
+    /// <summary>Atributos deste agente, vindos do dono quando ele está em outra máquina.</summary>
+    public AgentStats CurrentStats() => IsSpawned && !IsOwner ? Stats.Value : ReadLocalStats();
+
+    private AgentStats ReadLocalStats()
+    {
+        var stats = new AgentStats();
+        if (TryGetComponent(out HealthSystem health))
+        {
+            stats.regen = health.regenRate;
+            stats.invulnerability = health.damageCooldown;
+        }
+        if (playerControl != null) stats.speed = playerControl.currentMoveSpeed;
+
+        if (TryGetComponent(out PlayerWeaponManager weapons))
+        {
+            GameObject main = weapons.GetEquippedWeapon(0);
+            if (main != null && main.TryGetComponent(out WeaponController weapon) && weapon.weaponData != null)
+            {
+                stats.hasWeapon = true;
+                stats.damage = weapon.Damage;
+                stats.fireRate = weapon.ShotsPerSecond;
+                stats.range = weapon.Range;
+            }
+        }
+        return stats;
+    }
+
+    // --- TIROS VISÍVEIS NAS OUTRAS MÁQUINAS ---
+
+    private void PublishShot(int weaponIndex, Vector3 position, float angle)
+    {
+        if (!IsSpawned) return;
+        if (IsServer) ShotClientRpc((byte)weaponIndex, position, angle);
+        else ShotServerRpc((byte)weaponIndex, position, angle);
+    }
+
+    // Só imagem: perder um pacote não muda o jogo
+    [ServerRpc(Delivery = RpcDelivery.Unreliable)]
+    private void ShotServerRpc(byte weaponIndex, Vector3 position, float angle) =>
+        ShotClientRpc(weaponIndex, position, angle);
+
+    [ClientRpc(Delivery = RpcDelivery.Unreliable)]
+    private void ShotClientRpc(byte weaponIndex, Vector3 position, float angle)
+    {
+        if (IsOwner) return; // Quem atirou já tem o projétil de verdade
+        if (TryGetComponent(out PlayerWeaponManager weapons)) weapons.ShowShot(weaponIndex, position, angle);
+    }
+
+    // --- ARMAS VISÍVEIS NAS OUTRAS MÁQUINAS ---
+
+    private void PublishLoadout()
+    {
+        var names = GetComponent<PlayerWeaponManager>().EquippedPrefabNames;
+        var value = new FixedString512Bytes();
+        foreach (string weaponName in names)
+        {
+            // Lista cheia (mais de ~25 armas): as excedentes só não aparecem para os outros
+            if (value.Length + weaponName.Length + 1 > value.Capacity) break;
+            value.Append(weaponName);
+            value.Append('|');
+        }
+        Loadout.Value = value;
+    }
+
+    private void OnLoadoutChanged(FixedString512Bytes oldValue, FixedString512Bytes newValue)
+    {
+        var weapons = GetComponent<PlayerWeaponManager>();
+        var prefabs = new System.Collections.Generic.List<GameObject>();
+        foreach (string weaponName in newValue.ToString().Split('|'))
+        {
+            if (weaponName.Length == 0) continue;
+
+            GameObject prefab = FindWeaponPrefab(weaponName, weapons);
+            if (prefab != null) prefabs.Add(prefab);
+            else Debug.LogWarning($"[AgentManager] Arma '{weaponName}' não encontrada nesta máquina.", this);
+        }
+        weapons.ShowRemoteWeapons(prefabs);
+    }
+
+    // Toda arma vem da inicial do mapa, de um upgrade da loja ou da lista de teste
+    private static GameObject FindWeaponPrefab(string weaponName, PlayerWeaponManager weapons)
+    {
+        GameObject start = MapDataManager.Instance != null ? MapDataManager.Instance.startingWeaponPrefab : null;
+        if (start != null && start.name == weaponName) return start;
+
+        if (UpgradeManager.Instance != null)
+        {
+            foreach (UpgradeData upgrade in UpgradeManager.Instance.AllUpgrades)
+            {
+                if (upgrade.weaponPrefab != null && upgrade.weaponPrefab.name == weaponName) return upgrade.weaponPrefab;
+            }
+        }
+
+        return weapons.weaponPrefabsForTesting.Find(p => p != null && p.name == weaponName);
     }
 
 public void SetupBotInitialState(int skinID)

@@ -30,6 +30,11 @@ public class Projectile : MonoBehaviour
         networkObject = GetComponent<NetworkObject>();
     }
 
+    private bool visualOnly;
+
+    /// <summary>Cópia de um tiro de outra máquina: voa e some no impacto, sem dano nem efeito.</summary>
+    public void MakeVisualOnly() => visualOnly = true;
+
     // FUNÇÕES DE CONFIGURAÇÃO (EXISTENTES)
     public void SetDamage(float damage)
     {
@@ -61,6 +66,11 @@ public class Projectile : MonoBehaviour
     void OnTriggerEnter2D(Collider2D other)
     {
         if (IsReplica) return;
+        if (visualOnly)
+        {
+            if (other.CompareTag("Enemy") || (!other.isTrigger && !other.CompareTag("Player"))) Destroy(gameObject);
+            return;
+        }
 
         // 1. LÓGICA DO PLAYER ATINGINDO INIMIGOS
         if (other.CompareTag("Enemy"))

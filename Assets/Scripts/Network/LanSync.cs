@@ -109,6 +109,37 @@ public class LanSync : MonoBehaviour
 
     // ==================== Carregamento de cena e desconexão ====================
 
+    /// <summary>
+    /// Sai da sessão por vontade própria. No Host, tira a sala da lista e derruba a partida.
+    /// </summary>
+    public static void EndSession()
+    {
+        NetworkManager network = NetworkManager.Singleton;
+        if (network == null || !network.IsListening) return;
+
+        if (network.IsHost)
+        {
+            if (LanDiscovery.Instance != null) LanDiscovery.Instance.StopAnnouncing();
+            if (GameManager.Instance != null)
+            {
+                // A próxima sala começa vazia
+                GameManager.Instance.LastLobbySlotStates = null;
+                GameManager.Instance.LastLobbySkinIDs = null;
+                GameManager.Instance.LastLobbyClientIds = null;
+            }
+        }
+
+        LastError = "";
+        network.Shutdown();
+    }
+
+    /// <summary>Encerra a sessão e recarrega o menu inicial.</summary>
+    public void LeaveToMenu()
+    {
+        EndSession();
+        StartCoroutine(ReturnToMenu());
+    }
+
     /// <summary>(Host) Todos os clientes conectados já estão na cena atual?</summary>
     public bool AllClientsLoaded()
     {

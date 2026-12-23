@@ -1,5 +1,8 @@
+using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using Unity.Netcode;
 using Unity.Netcode.Transports.UTP;
@@ -40,7 +43,7 @@ public static class LanConfig
     }
 
     // 192.168.x.x primeiro; 172.x costuma ser adaptador virtual (WSL, Hyper-V, Docker)
-    private static int LanPriority(string ip)
+    public static int LanPriority(string ip)
     {
         if (ip.StartsWith("192.168.")) return 0;
         if (ip.StartsWith("10.")) return 1;
@@ -50,18 +53,69 @@ public static class LanConfig
     /// <summary>IPs desta máquina, para o Host passar aos outros.</summary>
     public static string LocalIPs()
     {
+        List<string> ips = LocalAddresses();
+        return ips.Count > 0 ? string.Join("  ou  ", ips) : "desconhecido (veja nas configurações de rede)";
+    }
+
+    /// <summary>IPv4 desta máquina, os da LAN primeiro.</summary>
+    public static List<string> LocalAddresses()
+    {
+        var ips = Interfaces().Select(i => i.Address.ToString()).ToList();
+        if (ips.Count == 0)
+        {
+            try
+            {
+                ips = Dns.GetHostAddresses(Dns.GetHostName())
+                    .Where(a => a.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(a))
+                    .Select(a => a.ToString())
+                    .ToList();
+            }
+            catch (SocketException) { }
+        }
+        return ips.Distinct().OrderBy(LanPriority).ToList();
+    }
+
+    /// <summary>Endereços de broadcast de cada placa, mais o geral.</summary>
+    public static List<IPAddress> BroadcastAddresses()
+    {
+        var targets = new List<IPAddress> { IPAddress.Broadcast };
+        foreach (var info in Interfaces())
+        {
+            byte[] address = info.Address.GetAddressBytes();
+            byte[] mask = Mask(info);
+            for (int i = 0; i < address.Length; i++) address[i] |= (byte)~mask[i];
+            targets.Add(new IPAddress(address));
+        }
+        return targets;
+    }
+
+    private static byte[] Mask(UnicastIPAddressInformation info)
+    {
         try
         {
-            var ips = Dns.GetHostAddresses(Dns.GetHostName())
-                .Where(a => a.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(a))
-                .Select(a => a.ToString())
-                .OrderBy(LanPriority)
-                .ToArray();
-            return ips.Length > 0 ? string.Join("  ou  ", ips) : "desconhecido (veja com ipconfig)";
+            IPAddress mask = info.IPv4Mask;
+            if (mask != null && !mask.Equals(IPAddress.Any)) return mask.GetAddressBytes();
         }
-        catch (SocketException)
+        catch (NotImplementedException) { } // Algumas plataformas não informam a máscara
+        return new byte[] { 255, 255, 255, 0 };
+    }
+
+    // Placas ativas com IPv4; vazio se a plataforma não deixar listar
+    private static IEnumerable<UnicastIPAddressInformation> Interfaces()
+    {
+        try
         {
-            return "desconhecido (veja com ipconfig)";
+            return NetworkInterface.GetAllNetworkInterfaces()
+                .Where(n => n.OperationalStatus == OperationalStatus.Up
+                    && n.NetworkInterfaceType != NetworkInterfaceType.Loopback)
+                .SelectMany(n => n.GetIPProperties().UnicastAddresses)
+                .Where(u => u.Address.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(u.Address))
+                .ToList();
+        }
+        catch (Exception e) when (e is NetworkInformationException || e is NotImplementedException
+            || e is SocketException)
+        {
+            return Enumerable.Empty<UnicastIPAddressInformation>();
         }
     }
 }

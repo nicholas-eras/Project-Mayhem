@@ -205,6 +205,14 @@ public class GameManager : MonoBehaviour
     /// </summary>
     public void OnButtonQuitToMenu()
     {
+        // Host que abandona a partida encerra a sala (o fim normal da partida volta ao lobby por outro caminho)
+        if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening
+            && NetworkManager.Singleton.IsHost && LanSync.Instance != null)
+        {
+            LanSync.Instance.LeaveToMenu();
+            return;
+        }
+
         CleanupAndLoadScene(mapSelectSceneName);
     }
 

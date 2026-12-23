@@ -9,6 +9,13 @@ public class PlayerWeaponManager : MonoBehaviour
 
     private List<GameObject> equippedWeapons = new List<GameObject>(); // <-- Lista crucial
 
+    private readonly List<string> equippedPrefabNames = new List<string>();
+    public IReadOnlyList<string> EquippedPrefabNames => equippedPrefabNames;
+    public event System.Action OnWeaponsChanged;
+    private bool visualOnly; // Cópia de um agente de outra máquina
+    /// <summary>(índice da arma, posição, ângulo) de cada projétil disparado aqui.</summary>
+    public event System.Action<int, Vector3, float> OnShot;
+
     // --- BÔNUS DE UPGRADE ---
     // (Mantendo estes aqui, caso você volte a usá-los no futuro
     // ou precise deles para outras lógicas)
@@ -41,11 +48,46 @@ public class PlayerWeaponManager : MonoBehaviour
         }
 
         // Limpa armas antigas E a lista antes de adicionar a inicial
-        foreach (Transform child in weaponHolder) Destroy(child.gameObject);
-        equippedWeapons.Clear();
+        ClearWeapons();
 
         // Usa o método AddWeapon para garantir consistência
         AddWeaponInternal(weaponPrefab); 
+    }
+
+    private void ClearWeapons()
+    {
+        foreach (Transform child in weaponHolder) Destroy(child.gameObject);
+        equippedWeapons.Clear();
+        equippedPrefabNames.Clear();
+    }
+
+    /// <summary>
+    /// Armas de um agente controlado em outra máquina: aparecem e miram, mas não atiram.
+    /// </summary>
+    public void ShowRemoteWeapons(List<GameObject> prefabs)
+    {
+        visualOnly = true;
+        if (weaponHolder == null) return;
+        ClearWeapons();
+        foreach (GameObject prefab in prefabs) AddWeaponInternal(prefab);
+    }
+
+    public void NotifyShot(WeaponController weapon, Vector3 position, Quaternion rotation)
+    {
+        int index = equippedWeapons.IndexOf(weapon.gameObject);
+        if (index >= 0) OnShot?.Invoke(index, position, rotation.eulerAngles.z);
+    }
+
+    /// <summary>Projétil só de imagem de um tiro dado em outra máquina.</summary>
+    public void ShowShot(int weaponIndex, Vector3 position, float angle)
+    {
+        GameObject weaponGO = GetEquippedWeapon(weaponIndex);
+        if (weaponGO == null || !weaponGO.TryGetComponent(out WeaponController weapon)) return;
+        if (weapon.weaponData == null || weapon.weaponData.projectilePrefab == null) return;
+
+        GameObject shot = Instantiate(weapon.weaponData.projectilePrefab, position, Quaternion.Euler(0f, 0f, angle));
+        if (shot.TryGetComponent(out Projectile projectile)) projectile.MakeVisualOnly();
+        else Destroy(shot); // Sem o script não dá para garantir que seja inofensivo
     }
 
     /// <summary>
@@ -86,13 +128,16 @@ public class PlayerWeaponManager : MonoBehaviour
             // --- 4. CHAMA O SETUP! --- // <-- CORREÇÃO ESSENCIAL
             // Passa a referência deste manager (o "Chefe") para a arma
             weaponController.Setup(this); 
+            weaponController.VisualOnly = visualOnly;
         }
 
         // --- 5. ADICIONA À LISTA! --- // <-- CORREÇÃO ESSENCIAL
         equippedWeapons.Add(newWeapon); 
+        equippedPrefabNames.Add(weaponPrefab.name);
 
         // --- 6. REARRANJA! --- // <-- CORREÇÃO ESSENCIAL
         RearrangeWeapons(); 
+        OnWeaponsChanged?.Invoke();
     }
 
 
@@ -144,6 +189,9 @@ public class PlayerWeaponManager : MonoBehaviour
     // --- DEBUG ---
     void Update()
     {
+        // Em rede, a tecla de teste só vale para o próprio jogador (não para bots e cópias)
+        if (TryGetComponent(out AgentManager agent) && agent.IsSpawned && (!agent.IsOwner || agent.IsPlayerBot())) return;
+
         if (Input.GetKeyDown(KeyCode.Space))
         {
             AddTestWeapon();
@@ -168,6 +216,7 @@ public class PlayerWeaponManager : MonoBehaviour
             if (weapon != null && weapon.weaponData != null)
             {
                 weapon.weaponData.damage += value;
+                weapon.CalculateRuntimeStats(); // Sem isto a arma segue atirando com o valor antigo
             }
         }
     }
@@ -183,6 +232,7 @@ public class PlayerWeaponManager : MonoBehaviour
                  // ou AUMENTAR uma variável de "Tiros por Segundo"
                  // A forma mais segura é AUMENTAR a frequência (Tiros por Segundo)
                  weapon.weaponData.fireRateInterval += value; // Se 'value' for positivo, a cadência AUMENTA
+                 weapon.CalculateRuntimeStats();
              }
          }
     }
@@ -194,6 +244,7 @@ public class PlayerWeaponManager : MonoBehaviour
              if (weapon != null && weapon.weaponData != null)
              {
                  weapon.weaponData.range += value;
+                 weapon.CalculateRuntimeStats();
              }
          }
     }

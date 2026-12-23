@@ -170,13 +170,27 @@ public class LobbyManager : NetworkBehaviour
     public override void OnNetworkDespawn()
     {
         // Limpa as inscrições de eventos
-        if (IsHost)
-        {
-            NetworkManager.Singleton.OnClientConnectedCallback -= HandleClientConnected;
-            NetworkManager.Singleton.OnClientDisconnectCallback -= HandleClientDisconnect;
-        }
+        UnsubscribeConnectionCallbacks();
         networkSlots.OnListChanged -= OnNetworkListChanged;
     }
+
+    public override void OnDestroy()
+    {
+        UnsubscribeConnectionCallbacks();
+        base.OnDestroy(); // Libera a NetworkList
+    }
+
+    // Sem checar IsHost: durante o Shutdown ele já é falso e a inscrição ficaria para trás
+    private void UnsubscribeConnectionCallbacks()
+    {
+        if (NetworkManager.Singleton == null) return;
+        NetworkManager.Singleton.OnClientConnectedCallback -= HandleClientConnected;
+        NetworkManager.Singleton.OnClientDisconnectCallback -= HandleClientDisconnect;
+    }
+
+    // Os callbacks de conexão também disparam no desligamento, com a NetworkList já descartada
+    private bool CanEditSlots => IsSpawned && IsServer && NetworkManager.Singleton != null
+        && !NetworkManager.Singleton.ShutdownInProgress;
 
     // 7. A UI é atualizada SEMPRE que a lista muda
     private void OnNetworkListChanged(NetworkListEvent<LobbySlotData> changeEvent)
@@ -291,6 +305,7 @@ public class LobbyManager : NetworkBehaviour
     // 10. (HOST) Gerencia conexões
     private void HandleClientConnected(ulong clientId)
     {
+        if (!CanEditSlots) return;
         if (clientId == NetworkManager.Singleton.LocalClientId)
         {
             return;
@@ -314,6 +329,20 @@ public class LobbyManager : NetworkBehaviour
         NetworkManager.Singleton.DisconnectClient(clientId, "Lobby cheio (4 jogadores e bots).");
     }
 
+    /// <summary>Slots ocupados por humanos e bots.</summary>
+    public int OccupiedSlots
+    {
+        get
+        {
+            int count = 0;
+            for (int i = 0; i < networkSlots.Count; i++)
+            {
+                if (networkSlots[i].State != SlotState.Empty) count++;
+            }
+            return count;
+        }
+    }
+
     /// <summary>Há vaga para mais um humano?</summary>
     public bool HasFreeSlot
     {
@@ -329,8 +358,10 @@ public class LobbyManager : NetworkBehaviour
 
     private void HandleClientDisconnect(ulong clientId)
     {
-         // Encontra o slot do cliente que saiu
-        for (int i = 1; i < 4; i++)
+        if (!CanEditSlots) return;
+
+        // Encontra o slot do cliente que saiu
+        for (int i = 1; i < networkSlots.Count; i++)
         {
             if (networkSlots[i].ClientId == clientId)
             {

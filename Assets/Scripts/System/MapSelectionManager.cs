@@ -37,6 +37,7 @@ public class MapSelectionManager : MonoBehaviour
 
     void Start()
     {
+        RuntimeUI.AdaptCanvas(lobbyPanel.transform.root.GetComponent<CanvasScaler>());
         CreateLanUI();
         SpaceLobbySlots();
 
@@ -102,16 +103,8 @@ public class MapSelectionManager : MonoBehaviour
     
     public void OnClickHost()
     {
-        if (NetworkManager.Singleton.IsListening)
-        {
-            // Host que voltou um painel retorna ao lobby; cliente conectando não vira Host
-            if (NetworkManager.Singleton.IsHost)
-            {
-                multiplayerPanel.SetActive(false);
-                lobbyPanel.SetActive(true);
-            }
-            return;
-        }
+        // Encerramento em andamento ou cliente conectando
+        if (NetworkManager.Singleton.IsListening || NetworkManager.Singleton.ShutdownInProgress) return;
 
         LanConfig.PrepareHost();
         LanSync.LastError = "";
@@ -133,7 +126,7 @@ public class MapSelectionManager : MonoBehaviour
     public void OnClickJoin()
     {
         // Um segundo clique durante a tentativa de conexão não pode reiniciá-la
-        if (NetworkManager.Singleton.IsListening) return;
+        if (NetworkManager.Singleton.IsListening || NetworkManager.Singleton.ShutdownInProgress) return;
 
         LanSync.LastError = "";
         if (!LanConfig.PrepareClient(ipField != null ? ipField.text : LanConfig.HostIP))
@@ -152,7 +145,6 @@ public class MapSelectionManager : MonoBehaviour
             Debug.LogError("Falha ao conectar como Cliente!");
             NetworkManager.Singleton.Shutdown();
             LanSync.LastError = "Não foi possível iniciar o Cliente. Confira o IP e tente de novo.";
-            multiplayerPanel.SetActive(true);
         }
     }
 
@@ -161,23 +153,8 @@ public class MapSelectionManager : MonoBehaviour
     {
         var bottom = new Vector2(0.5f, 0f);
 
-        // O painel empilha os filhos: a ordem abaixo é a da tela, antes do botão "Voltar"
-        Transform panel = multiplayerPanel.transform;
-        int index = Mathf.Max(0, panel.childCount - 1);
-
-        Text label = RuntimeUI.CreateText(panel, "IP do Host (para Entrar):", bottom, Vector2.zero, new Vector2(400, 24));
-        ipField = RuntimeUI.CreateInputField(panel, "IP do Host", bottom, Vector2.zero, new Vector2(260, 36));
-        ipField.text = LanConfig.HostIP;
-        // onEndEdit também dispara ao perder o foco: só o Enter conecta
-        ipField.onEndEdit.AddListener(_ =>
-        {
-            if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter)) OnClickJoin();
-        });
-        Button join = RuntimeUI.CreateButton(panel, "Entrar", bottom, Vector2.zero, new Vector2(160, 30), OnClickJoin);
-
-        label.transform.SetSiblingIndex(index);
-        ipField.transform.SetSiblingIndex(index + 1);
-        join.transform.SetSiblingIndex(index + 2);
+        CreateMultiplayerButtons();
+        CreateJoinScreen(bottom);
 
         hostIpText = RuntimeUI.CreateText(lobbyPanel.transform, "", bottom,
             new Vector2(0, 24), new Vector2(600, 24));
@@ -223,14 +200,144 @@ public class MapSelectionManager : MonoBehaviour
         }
     }
 
+    // "Hospedar" vira "Criar sala" e ganha ao lado o "Entrar em sala", com a mesma aparência
+    private void CreateMultiplayerButtons()
+    {
+        foreach (Button host in multiplayerPanel.GetComponentsInChildren<Button>(true))
+        {
+            if (host.onClick.GetPersistentEventCount() == 0
+                || host.onClick.GetPersistentMethodName(0) != nameof(OnClickHost)) continue;
+
+            Button join = Instantiate(host, host.transform.parent);
+            join.onClick = new Button.ButtonClickedEvent(); // Descarta o OnClickHost copiado
+            join.onClick.AddListener(ShowJoinScreen);
+            join.transform.SetSiblingIndex(host.transform.GetSiblingIndex() + 1);
+            SetLabel(host, "Criar sala");
+            SetLabel(join, "Entrar em sala");
+            return;
+        }
+        Debug.LogError("[MapSelectionManager] Botão com OnClickHost não encontrado no painel multiplayer.");
+    }
+
+    private static void SetLabel(Button button, string text)
+    {
+        TMP_Text label = button.GetComponentInChildren<TMP_Text>(true);
+        if (label == null) return;
+        label.text = text;
+        label.enableAutoSizing = true;
+        label.fontSizeMin = 12f;
+        label.fontSizeMax = 24f;
+    }
+
+    // Lista de salas em cima, IP manual e "Voltar" embaixo
+    private void CreateJoinScreen(Vector2 bottom)
+    {
+        joinPanel = new GameObject("JoinPanel", typeof(RectTransform));
+        var rect = (RectTransform)joinPanel.transform;
+        rect.SetParent(multiplayerPanel.transform.parent, false);
+        rect.anchorMin = Vector2.zero;
+        rect.anchorMax = Vector2.one;
+        rect.offsetMin = rect.offsetMax = Vector2.zero;
+
+        roomList = new GameObject("Salas", typeof(RectTransform)).GetComponent<RectTransform>();
+        roomList.SetParent(rect, false);
+        RuntimeUI.Place(roomList, new Vector2(0.5f, 1f), new Vector2(0, -16), new Vector2(440, 120));
+
+        RuntimeUI.CreateText(rect, "Ou digite o IP do Host:", bottom, new Vector2(0, 162), new Vector2(400, 24));
+        ipField = RuntimeUI.CreateInputField(rect, "IP do Host", bottom, new Vector2(0, 122), new Vector2(260, 36));
+        ipField.text = LanConfig.HostIP;
+        // onEndEdit também dispara ao perder o foco: só o Enter conecta
+        ipField.onEndEdit.AddListener(_ =>
+        {
+            if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter)) OnClickJoin();
+        });
+        RuntimeUI.CreateButton(rect, "Entrar", bottom, new Vector2(0, 84), new Vector2(160, 32), OnClickJoin);
+        RuntimeUI.CreateButton(rect, "Voltar", bottom, new Vector2(0, 46), new Vector2(160, 32), BackFromJoinScreen);
+
+        joinPanel.SetActive(false);
+    }
+
+    private void ShowJoinScreen()
+    {
+        LanSync.LastError = "";
+        multiplayerPanel.SetActive(false);
+        joinPanel.SetActive(true);
+    }
+
+    private void BackFromJoinScreen()
+    {
+        LanSync.EndSession(); // Cancela uma conexão em andamento
+        LanSync.LastError = "";
+        joinPanel.SetActive(false);
+        multiplayerPanel.SetActive(true);
+    }
+
+    private GameObject joinPanel;
     private Text hostIpText;
     private Text errorText;
+    private RectTransform roomList;
+    private int roomListVersion = -1;
+
+    private const int MAX_ROOMS_SHOWN = 3; // O que cabe acima dos botões
+
+    private void RefreshRoomList()
+    {
+        LanDiscovery discovery = LanDiscovery.Instance;
+        LanDiscovery.Browsing = joinPanel != null && joinPanel.activeInHierarchy;
+        if (discovery == null || roomList == null || discovery.Version == roomListVersion) return;
+        roomListVersion = discovery.Version;
+
+        foreach (Transform child in roomList) Destroy(child.gameObject);
+
+        var top = new Vector2(0.5f, 1f);
+        int count = discovery.Rooms.Count;
+        string title = count == 0 ? "Procurando salas na rede..."
+            : count > MAX_ROOMS_SHOWN ? $"Salas na rede ({count}, mostrando {MAX_ROOMS_SHOWN}):" : "Salas na rede:";
+        RuntimeUI.CreateText(roomList, title, top, Vector2.zero, new Vector2(440, 22));
+
+        for (int i = 0; i < count && i < MAX_ROOMS_SHOWN; i++)
+        {
+            LanDiscovery.Room room = discovery.Rooms[i];
+            float y = -26f - 32f * i;
+
+            Text label = RuntimeUI.CreateText(roomList, $"{room.Name}  {room.Players}/{room.MaxPlayers}  {room.Address}",
+                new Vector2(0f, 1f), new Vector2(0, y), new Vector2(330, 28));
+            label.supportRichText = false; // O nome vem de outra máquina
+
+            bool full = room.Players >= room.MaxPlayers;
+            string id = room.Id;
+            Button button = RuntimeUI.CreateButton(roomList, full ? "Cheia" : "Entrar", Vector2.one,
+                new Vector2(0, y), new Vector2(100, 28), () => JoinRoom(id));
+            button.interactable = !full;
+        }
+    }
+
+    private void JoinRoom(string id)
+    {
+        // A lista pode estar um quadro atrasada: confere de novo na hora do clique
+        LanDiscovery.Room room = LanDiscovery.Instance != null ? LanDiscovery.Instance.FindJoinable(id) : null;
+        if (room == null)
+        {
+            LanSync.LastError = "Essa sala foi encerrada ou está cheia.";
+            roomListVersion = -1;
+            return;
+        }
+
+        ipField.text = room.Address;
+        OnClickJoin();
+    }
+
+    void OnDestroy()
+    {
+        LanDiscovery.Browsing = false;
+    }
 
     private void ShowClientLobby()
     {
         modeSelectionPanel.SetActive(false);
         mapSelectionPanel.SetActive(false);
         multiplayerPanel.SetActive(false);
+        if (joinPanel != null) joinPanel.SetActive(false);
         if (waitingPanel != null) waitingPanel.SetActive(false);
         lobbyPanel.SetActive(true);
 
@@ -253,6 +360,8 @@ public class MapSelectionManager : MonoBehaviour
             LanSync.LastError = "";
             ShowClientLobby();
         }
+
+        RefreshRoomList();
 
         if (errorText != null) errorText.text = LanSync.LastError;
 
@@ -311,11 +420,7 @@ public class MapSelectionManager : MonoBehaviour
 
     public void BackToMultiplayerPanel()
     {
-        if (LanSync.IsRemoteClient)
-        {
-            NetworkManager.Singleton.Shutdown(); // Libera a vaga no lobby do Host
-            LanSync.LastError = "";
-        }
+        LanSync.EndSession(); // Host: tira a sala do ar. Cliente: libera a vaga
 
         lobbyPanel.SetActive(false);
         multiplayerPanel.SetActive(true);

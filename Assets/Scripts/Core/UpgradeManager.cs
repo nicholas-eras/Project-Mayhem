@@ -30,6 +30,7 @@ public class UpgradeManager : MonoBehaviour
     [SerializeField] private float botThinkTime = 0.5f; // Tempo (em segundos reais) que o bot "pensa"
     
     public event UnityAction OnShopClosed;
+    public IReadOnlyList<UpgradeData> AllUpgrades => allUpgrades;
     
     // --- DICIONÁRIO GLOBAL REMOVIDO ---
     private JoystickMove movementInputScript;

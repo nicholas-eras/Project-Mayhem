@@ -18,12 +18,37 @@ public static class RuntimeUI
         canvas.sortingOrder = sortingOrder;
 
         var scaler = go.GetComponent<CanvasScaler>();
-        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
         scaler.referenceResolution = new Vector2(800, 600); // Mesma do Canvas.prefab
-        scaler.matchWidthOrHeight = 0f; // Idem: escala pela largura
+        AdaptCanvas(scaler);
 
         return go;
     }
+
+    /// <summary>
+    /// Escala por largura e altura (16:9 e 20:9) e respeita a área segura do aparelho.
+    /// </summary>
+    public static void AdaptCanvas(CanvasScaler scaler)
+    {
+        if (scaler == null) return;
+        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+        scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
+        scaler.matchWidthOrHeight = 0.5f;
+        if (!scaler.TryGetComponent(out SafeAreaFitter _)) scaler.gameObject.AddComponent<SafeAreaFitter>();
+    }
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+    // O jogo é desenhado deitado; e um Host que apaga a tela derruba a partida
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+    private static void SetupMobileScreen()
+    {
+        Screen.autorotateToPortrait = false;
+        Screen.autorotateToPortraitUpsideDown = false;
+        Screen.autorotateToLandscapeLeft = true;
+        Screen.autorotateToLandscapeRight = true;
+        Screen.orientation = ScreenOrientation.AutoRotation;
+        Screen.sleepTimeout = SleepTimeout.NeverSleep;
+    }
+#endif
 
     public static Button CreateButton(Transform parent, string label, Vector2 anchor, Vector2 position, Vector2 size, UnityAction onClick)
     {

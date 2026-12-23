@@ -27,6 +27,16 @@ public class JoystickMove : MonoBehaviour
     public void AssignJoystick(Joystick joy)
     {
         movementJoystick = joy;
+
+        // No PC joga-se de teclado; no Editor o joystick fica para testar o controle de toque.
+        // CanvasGroup em vez de SetActive: a loja liga e desliga o objeto.
+        if (joy != null && !Application.isMobilePlatform && !Application.isEditor)
+        {
+            var group = joy.GetComponent<CanvasGroup>();
+            if (group == null) group = joy.gameObject.AddComponent<CanvasGroup>();
+            group.alpha = 0f;
+            group.blocksRaycasts = false;
+        }
     }
 
     private void FixedUpdate()
