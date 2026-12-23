@@ -39,6 +39,8 @@ public class UpgradeManager : MonoBehaviour
     {
         if (Instance != null && Instance != this) Destroy(gameObject);
         else Instance = this;
+
+        IsShopOpen = false; // Estático: não pode vazar de uma partida abandonada com a loja aberta
     }
 
     /// <summary>

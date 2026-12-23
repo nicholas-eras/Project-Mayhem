@@ -45,6 +45,8 @@ public class HealthSystem : MonoBehaviour
 
     void Awake()
     {
+        playerStatusEffects = GetComponent<PlayerStatusEffects>();
+
         if (!isGreaterBossPart)
         {
             currentHealth = MaxHealth;

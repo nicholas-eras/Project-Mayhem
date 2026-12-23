@@ -39,7 +39,7 @@ public class JoystickMove : MonoBehaviour
         }
         
         // 1. Verifique o status da loja
-        if (UpgradeManager.IsShopOpen)
+        if (UpgradeManager.IsShopOpen || PauseMenu.IsOpen)
         {
             if (playerController != null)
             {
