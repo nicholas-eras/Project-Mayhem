@@ -255,11 +255,36 @@ public class WaveManager : MonoBehaviour
                     {
                         if (agent.IsPlayerBot() || (agent.IsOwner == false))
                         {
-                            gameSceneManager.SpawnHealthBarFor(hs);
+                            EnsureSingleHealthBar(hs);
                         }
                     }
                 }           
             }
+        }
+    }
+
+    // Mantém exatamente uma barra por alvo: reaproveita a existente, remove as
+    // duplicadas e as sem alvo, e só cria uma nova se não houver nenhuma.
+    private void EnsureSingleHealthBar(HealthSystem target)
+    {
+        bool hasBar = false;
+        foreach (FollowTargetUI bar in FindObjectsOfType<FollowTargetUI>(true))
+        {
+            if (bar.target != null && bar.target != target.transform) continue;
+
+            if (bar.target != null && !hasBar)
+            {
+                hasBar = true;
+            }
+            else
+            {
+                Destroy(bar.gameObject);
+            }
+        }
+
+        if (!hasBar)
+        {
+            gameSceneManager.SpawnHealthBarFor(target);
         }
     }
 

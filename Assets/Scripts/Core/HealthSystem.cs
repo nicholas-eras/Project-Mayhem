@@ -42,6 +42,7 @@ public class HealthSystem : MonoBehaviour
     // --- NOVO: Variáveis para a lógica de morte do Jogador ---
     private bool isDead = false; // Flag para prevenir morte dupla
     private WaveManager waveManager; // Referência para saber se é wave de boss
+    private Coroutine regenCoroutine;
 
     void Awake()
     {
@@ -86,10 +87,7 @@ public class HealthSystem : MonoBehaviour
 
         OnHealthChanged?.Invoke(currentHealth, MaxHealth);
 
-        if (canRegen)
-        {
-            StartCoroutine(RegenRoutine());
-        }
+        StartRegen();
             
         if (UpgradeManager.Instance != null)
         {
@@ -115,9 +113,34 @@ public class HealthSystem : MonoBehaviour
         }
     }
 
+    // Morrer desativa o objeto e interrompe as corrotinas; religa a regeneração no revive.
+    private void OnEnable()
+    {
+        StartRegen();
+    }
+
+    private void OnDisable()
+    {
+        // Desabilitar só o componente não para a corrotina, então paramos aqui.
+        if (regenCoroutine != null)
+        {
+            StopCoroutine(regenCoroutine);
+            regenCoroutine = null;
+        }
+    }
+
+    private void StartRegen()
+    {
+        if (canRegen && regenCoroutine == null)
+        {
+            regenCoroutine = StartCoroutine(RegenRoutine());
+        }
+    }
+
     private void OnDestroy()
     {
-        if (isPlayer && UpgradeManager.Instance != null)
+        // Todo HealthSystem se inscreve no Start, então todos precisam se desinscrever.
+        if (UpgradeManager.Instance != null)
         {
             UpgradeManager.Instance.OnShopClosed -= FullHealthRegen;
         }
