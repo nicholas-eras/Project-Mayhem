@@ -57,6 +57,13 @@ void FixedUpdate()
     rb.MovePosition(rb.position + moveInput.normalized * currentMoveSpeed * Time.fixedDeltaTime);
 }
 
+    // O joystick reaplica o input no próximo quadro se ainda estiver sendo segurado
+    public void ResetState()
+    {
+        moveInput = Vector2.zero;
+        externalMoveInput = Vector2.zero;
+    }
+
     public void SetExternalMovementInput(Vector2 direction)
     {
         // Recebe a direção contínua (-1 a 1) do joystick

@@ -67,7 +67,7 @@ public class HealthPickupSpawner : MonoBehaviour
     /// </summary>
     private IEnumerator RandomSpawnRoutine()
     {
-        while (true) // Roda continuamente
+        while (!LanSync.IsRemoteClient) // No cliente os itens aparecem quando o Host manda
         {
             // 1. Espera um tempo aleatório
             float waitTime = Random.Range(timeBetweenChecks.x, timeBetweenChecks.y);
@@ -117,7 +117,13 @@ public class HealthPickupSpawner : MonoBehaviour
         Vector3 spawnPosition = new Vector3(randomX, randomY, -0.1f);
 
         // 5. Instancia o item
-        GameObject newPickup = Instantiate(healthPickupPrefab, spawnPosition, Quaternion.identity);
+        LanSync.SendPickup(spawnPosition);
+        return SpawnAt(spawnPosition);
+    }
+
+    public GameObject SpawnAt(Vector3 position)
+    {
+        GameObject newPickup = Instantiate(healthPickupPrefab, position, Quaternion.identity);
         
         // 6. Configura o tempo de vida do item
         HealthPickup pickupComponent = newPickup.GetComponent<HealthPickup>();

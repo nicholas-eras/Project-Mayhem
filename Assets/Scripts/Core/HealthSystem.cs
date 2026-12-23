@@ -132,7 +132,8 @@ public class HealthSystem : MonoBehaviour
 
     private void StartRegen()
     {
-        if (canRegen && regenCoroutine == null)
+        // No cliente a vida vem do Host
+        if (canRegen && regenCoroutine == null && !LanSync.IsRemoteClient)
         {
             regenCoroutine = StartCoroutine(RegenRoutine());
         }
@@ -209,6 +210,17 @@ public class HealthSystem : MonoBehaviour
         if (isDead || currentHealth <= 0) return;
 
         // 2. APLICAÇÃO DE DANO E FEEDBACK
+        if (LanSync.IsRemoteClient)
+        {
+            // O Host decide a vida: daqui só sai o aviso do dano causado em inimigos
+            if (GetComponent<PlayerTargetable>() == null && LanSync.Instance != null)
+            {
+                if (!string.IsNullOrEmpty(takeDamageSoundName)) AudioManager.Instance?.PlaySFX(takeDamageSoundName);
+                LanSync.Instance.SendDamage(this, info.damageAmount);
+            }
+            return;
+        }
+
         if (!string.IsNullOrEmpty(takeDamageSoundName))
         {
             AudioManager.Instance.PlaySFX(takeDamageSoundName); 
@@ -299,14 +311,17 @@ public class HealthSystem : MonoBehaviour
         BotController bc = GetComponent<BotController>();
         PlayerWeaponManager pwm = GetComponent<PlayerWeaponManager>();
 
+        // Em rede, só o dono controla o humano e só o Host roda a IA
+        bool networked = agent != null && agent.IsSpawned;
+
         if (pc != null)
         {
-            pc.enabled = !isBot;
+            pc.enabled = !isBot && (!networked || agent.IsOwner);
         }
 
         if (bc != null)
         {
-            bc.enabled = isBot;
+            bc.enabled = isBot && (!networked || agent.IsServer);
         }
 
         if (pwm != null) pwm.enabled = true;
@@ -370,6 +385,34 @@ public class HealthSystem : MonoBehaviour
                 Destroy(gameObject);
             }
         }
+    }
+
+    /// <summary>(Cliente) Aplica a vida ditada pelo Host, inclusive morte e revive.</summary>
+    public void ApplyNetworkState(float health, float max, bool alive)
+    {
+        bool changed = !Mathf.Approximately(health, currentHealth) || !Mathf.Approximately(max, maxHealth);
+
+        if (alive && !gameObject.activeSelf) ResetForRetry();
+
+        maxHealth = max;
+        currentHealth = alive ? Mathf.Min(health, max) : 0f;
+        if (changed) OnHealthChanged?.Invoke(currentHealth, maxHealth);
+
+        if (!alive && gameObject.activeSelf) Die();
+    }
+
+    /// <summary>(Host) Atributos que o cliente comprou na loja.</summary>
+    public void ApplyRemoteStats(float max, float regen, float cooldown)
+    {
+        regenRate = regen;
+        damageCooldown = cooldown;
+        if (Mathf.Approximately(max, maxHealth)) return;
+
+        float gained = Mathf.Max(0f, max - maxHealth);
+        maxHealth = max;
+        // Morto continua morto: o revive da próxima onda enche a vida
+        if (currentHealth > 0f) currentHealth = Mathf.Min(currentHealth + gained, max);
+        OnHealthChanged?.Invoke(currentHealth, maxHealth);
     }
 
     public void Heal(float amount)

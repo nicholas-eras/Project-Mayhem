@@ -132,8 +132,11 @@ public class EnemyShooter : NetworkBehaviour
     public void InstantiateProjectile(Vector3 position, Quaternion rotation, float damage, float speed, float lifetime) 
     {
         if (projectilePrefab == null) return;
+        // As bocas do chefe atiram por conta própria; no cliente só valem os tiros vindos do Host
+        if (LanSync.IsRemoteClient && !LanSync.SpawningRemoteShot) return;
 
         GameObject projectileGO = Instantiate(projectilePrefab, position, rotation); 
+        LanSync.SendShot(this, position, rotation, speed, lifetime);
         
         // Aplica correção de escala
         Vector3 originalScale = projectileGO.transform.localScale;

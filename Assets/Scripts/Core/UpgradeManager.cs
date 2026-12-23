@@ -109,7 +109,8 @@ public class UpgradeManager : MonoBehaviour
         
         foreach (AgentManager agent in allAgents)
         {
-            if (agent.IsPlayerBot())
+            // Só o Host compra pelos bots
+            if (agent.IsPlayerBot() && !LanSync.IsRemoteClient)
             {
                 PlayerUpgradeTracker botTracker = agent.GetComponent<PlayerUpgradeTracker>();
                 if (botTracker != null)
@@ -147,6 +148,9 @@ public class UpgradeManager : MonoBehaviour
             label.resizeTextForBestFit = true;
             label.resizeTextMinSize = 11;
             label.resizeTextMaxSize = 16;
+
+            // Quem abre a próxima onda é o Host
+            if (!isReroll && LanSync.IsRemoteClient) label.text = "Fechar loja";
 
             if (isReroll)
             {

@@ -63,6 +63,49 @@ public class EnemyController : MonoBehaviour
     [Tooltip("Com que frequência (em segundos) o inimigo reavalia qual jogador está mais próximo.")]
     [SerializeField] private float targetCheckInterval = 1.0f; // <-- NOVO
     private float nextTargetCheckTime;
+    [Tooltip("Tempo mínimo entre duas trocas de alvo.")]
+    [SerializeField] private float targetSwitchCooldown = 2.5f;
+    [Tooltip("Só troca se o novo alvo estiver a menos desta fração da distância atual (histerese).")]
+    [Range(0.1f, 1f)]
+    [SerializeField] private float targetSwitchRatio = 0.75f;
+    private float nextSwitchTime;
+    private HealthSystem targetHealth;
+
+    [Header("Movimento em Grupo")]
+    [Tooltip("Força que afasta inimigos uns dos outros.")]
+    [SerializeField] private float separationStrength = 0.8f;
+    [Tooltip("Ângulo máximo, em graus, do arco de aproximação.")]
+    [SerializeField] private float flankAngle = 30f;
+    [Tooltip("Ângulo dos flanqueadores quando há uma horda.")]
+    [SerializeField] private float hordeFlankAngle = 65f;
+    [Tooltip("Quantos inimigos vivos contam como horda.")]
+    [SerializeField] private int hordeSize = 10;
+    [Range(0f, 1f)]
+    [SerializeField] private float flankerChance = 0.4f;
+    [Tooltip("Amplitude do vaivém lateral (finta).")]
+    [SerializeField] private float strafeStrength = 0.25f;
+    [Range(0f, 0.5f)]
+    [SerializeField] private float speedVariation = 0.12f;
+
+    private static int aliveCount;
+    private static readonly Collider2D[] neighbours = new Collider2D[24];
+    private Vector2 separation;
+    private float nextSeparationTime;
+    private float separationRadius = 0.8f;
+    private float speedFactor = 1f;
+    private float flankFactor;
+    private float phase;
+    private bool isFlanker;
+    private Vector2 minBounds;
+    private Vector2 maxBounds;
+    private bool hasBounds;
+
+    // Usados pelos bots para avaliar o perigo
+    public bool IsExplosive => deathEffect == DeathEffect.InstantiatePrefab && deathPayloadPrefab != null;
+    public bool HasAura => activePayloadPrefab != null;
+
+    void OnEnable() => aliveCount++;
+    void OnDisable() => aliveCount--;
 
     void Awake() // <-- NOVO MÉTODO AWAKE
     {
@@ -77,6 +120,31 @@ public class EnemyController : MonoBehaviour
         // --- NOVO: Inicializa o timer ---
         // Força uma verificação de alvo no primeiro frame
         nextTargetCheckTime = Time.time;
+        InitializeMovement();
+    }
+
+    // Cada inimigo sorteia o próprio jeito de se aproximar, para a horda não andar em fila
+    private void InitializeMovement()
+    {
+        speedFactor = 1f + Random.Range(-speedVariation, speedVariation);
+        flankFactor = Random.Range(0.3f, 1f) * (Random.value < 0.5f ? -1f : 1f);
+        isFlanker = Random.value < flankerChance;
+        phase = Random.Range(0f, 100f);
+
+        if (TryGetComponent(out Collider2D body))
+        {
+            separationRadius = Mathf.Max(body.bounds.extents.x, body.bounds.extents.y) * 2f;
+        }
+
+        GameObject bounds = GameObject.Find("--- MAP BOUNDS ---");
+        Transform bottomLeft = bounds != null ? bounds.transform.Find("BottomLeft_Marker") : null;
+        Transform topRight = bounds != null ? bounds.transform.Find("TopRight_Marker") : null;
+        hasBounds = bottomLeft != null && topRight != null;
+        if (hasBounds)
+        {
+            minBounds = bottomLeft.position;
+            maxBounds = topRight.position;
+        }
     }
 
     // Função de Morte Chamada pelo HealthSystem
@@ -85,14 +153,15 @@ public class EnemyController : MonoBehaviour
         // 1. Checa se o efeito de morte está ativo
         if (deathEffect == DeathEffect.InstantiatePrefab)
         {
-            HandleInstantiateDeathPayload();
+            LanSync.SendDeathZone(this);
+            SpawnDeathPayload(transform.position);
         }
         
         // Finalmente, remove o objeto do inimigo
         Destroy(gameObject);
     }
 
-    private void HandleInstantiateDeathPayload()
+    public void SpawnDeathPayload(Vector3 position)
     {
         if (deathPayloadPrefab == null)
         {
@@ -101,7 +170,7 @@ public class EnemyController : MonoBehaviour
         }
 
         // 1. Instancia o Prefab
-        GameObject payloadGO = Instantiate(deathPayloadPrefab, transform.position, Quaternion.identity);
+        GameObject payloadGO = Instantiate(deathPayloadPrefab, position, Quaternion.identity);
         payloadGO.transform.localScale = Vector3.one * deathPayloadScale;
         
         // 2. Tenta configurar o Prefab como uma Zona de Efeito
@@ -174,31 +243,100 @@ public class EnemyController : MonoBehaviour
     
     void Update()
     {
-        // --- LÓGICA DE ALVO MODIFICADA ---
-        // 1. Verifica se é hora de reavaliar o alvo
-        if (Time.time >= nextTargetCheckTime)
+        // No cliente o NetworkTransform manda na posição
+        if (LanSync.IsRemoteClient) return;
+
+        // Alvo morto ou sumido é trocado na hora; o resto respeita o intervalo
+        bool lostTarget = playerTarget != null && !IsValidTarget();
+        if (Time.time >= nextTargetCheckTime || lostTarget)
         {
             FindClosestTarget();
             nextTargetCheckTime = Time.time + targetCheckInterval;
         }
-        // --- FIM DA MODIFICAÇÃO ---
 
-        // A lógica de movimento existente agora roda após a checagem
-        if (playerTarget == null)
+        // Sem alvo, ou inimigo/chefe fixo, fica parado
+        if (playerTarget == null || moveSpeed <= 0f) return;
+
+        Move();
+    }
+
+    private void Move()
+    {
+        Vector2 position = transform.position;
+        Vector2 toTarget = (Vector2)playerTarget.position - position;
+        float distance = toTarget.magnitude;
+        if (distance < 0.01f) return;
+
+        Vector2 forward = toTarget / distance;
+        bool simple = isBoss || isGreaterBoss; // Chefes seguem previsíveis
+        Vector2 side = new Vector2(-forward.y, forward.x);
+        float wave = Mathf.Sin(Time.time * 2.2f + phase);
+        Vector2 velocity;
+
+        if (distance > stopDistance)
         {
-            // Se NÃO houver alvos (PlayerManager vazio ou player morto), fica parado.
-            return; 
+            velocity = forward;
+            if (!simple)
+            {
+                // Arco que se fecha perto do alvo, para o ataque ainda acertar
+                bool horde = aliveCount >= hordeSize;
+                float maxAngle = horde && isFlanker ? hordeFlankAngle : flankAngle;
+                float arc = Mathf.InverseLerp(1.2f, 3f, distance);
+                // Numa horda, quem não flanqueia pressiona quase em linha reta
+                if (horde && !isFlanker) arc *= 0.35f;
+
+                velocity = Quaternion.Euler(0f, 0f, maxAngle * flankFactor * arc) * forward;
+                velocity += side * (wave * strafeStrength * arc);
+            }
+        }
+        else if (!simple && stopDistance > 0f)
+        {
+            // Atirador no alcance: anda de lado e recua se o jogador encostar
+            velocity = side * (wave * 0.5f);
+            if (distance < stopDistance * 0.6f) velocity -= forward * 0.5f;
+        }
+        else
+        {
+            return;
         }
 
-        // 1. Calcular a distância atual até o jogador
-        float distanceToPlayer = Vector2.Distance(transform.position, playerTarget.position);
+        if (!simple) velocity += GetSeparation(position) * separationStrength;
 
-        // 2. Mover-se Apenas se a distância for maior que a stopDistance
-        if (distanceToPlayer > stopDistance)
+        float speed = moveSpeed * (simple ? 1f : speedFactor) * Time.deltaTime;
+        Vector2 next = position + Vector2.ClampMagnitude(velocity, 1f) * speed;
+
+        // O arco e o recuo não podem tirar do mapa quem está dentro dele
+        if (hasBounds && IsInside(position))
         {
-            float step = moveSpeed * Time.deltaTime;
-            transform.position = Vector2.MoveTowards(transform.position, playerTarget.position, step);
+            next = Vector2.Max(minBounds, Vector2.Min(maxBounds, next));
         }
+
+        transform.position = new Vector3(next.x, next.y, transform.position.z);
+    }
+
+    private bool IsInside(Vector2 point) =>
+        point.x >= minBounds.x && point.x <= maxBounds.x && point.y >= minBounds.y && point.y <= maxBounds.y;
+
+    private Vector2 GetSeparation(Vector2 position)
+    {
+        if (Time.time < nextSeparationTime) return separation;
+        nextSeparationTime = Time.time + 0.1f;
+
+        separation = Vector2.zero;
+        int count = Physics2D.OverlapCircleNonAlloc(position, separationRadius, neighbours, 1 << gameObject.layer);
+        for (int i = 0; i < count; i++)
+        {
+            if (neighbours[i].transform == transform) continue;
+
+            Vector2 away = position - (Vector2)neighbours[i].transform.position;
+            float distance = away.magnitude;
+            if (distance < 0.01f) away = Random.insideUnitCircle; // Empilhados: sorteia um lado
+
+            separation += away.normalized * Mathf.Clamp01(1f - distance / separationRadius);
+        }
+
+        separation = Vector2.ClampMagnitude(separation, 1f);
+        return separation;
     }
 
     // Esta é a única função de dano necessária para colisões.
@@ -233,10 +371,16 @@ public class EnemyController : MonoBehaviour
         }
     }
 
+    private bool IsValidTarget()
+    {
+        return playerTarget != null && playerTarget.gameObject.activeInHierarchy
+            && (targetHealth == null || targetHealth.CurrentHealth > 0f);
+    }
+
     /// <summary>
-    /// Novo método que usa o PlayerManager para encontrar o alvo mais próximo.
+    /// Usa o PlayerManager para escolher o alvo, sem ficar pulando entre jogadores próximos.
     /// </summary>
-    private void FindClosestTarget() // <-- NOVO MÉTODO
+    private void FindClosestTarget()
     {
         if (PlayerManager.Instance == null)
         {
@@ -244,10 +388,21 @@ public class EnemyController : MonoBehaviour
             return;
         }
 
-        // Pergunta ao Manager qual é o jogador mais próximo
-        playerTarget = PlayerManager.Instance.GetClosestPlayer(transform.position);
-        
-        // Informa o script de tiro (se houver) sobre o novo alvo
+        Transform closest = PlayerManager.Instance.GetClosestPlayer(transform.position);
+
+        bool keepCurrent = IsValidTarget() && closest != null && closest != playerTarget &&
+            (Time.time < nextSwitchTime ||
+             Vector2.Distance(transform.position, closest.position) >
+             Vector2.Distance(transform.position, playerTarget.position) * targetSwitchRatio);
+
+        if (!keepCurrent && closest != playerTarget)
+        {
+            playerTarget = closest;
+            targetHealth = closest != null ? closest.GetComponent<HealthSystem>() : null;
+            nextSwitchTime = Time.time + targetSwitchCooldown;
+        }
+
+        // Informa o script de tiro (se houver) sobre o alvo
         if (enemyShooter != null)
         {
             enemyShooter.playerTarget = playerTarget;

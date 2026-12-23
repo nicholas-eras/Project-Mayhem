@@ -38,6 +38,26 @@ public class PlayerHUDUI : MonoBehaviour
 
     private static readonly List<BossBar> bosses = new List<BossBar>();
 
+    public const string WallBossName = "Wall of Flesh";
+
+    /// <summary>Chefe na tela, para o Host repassar aos clientes.</summary>
+    public struct BossState
+    {
+        public string name;
+        public float current;
+        public float max;
+    }
+
+    public static void CopyBosses(List<BossState> into)
+    {
+        into.Clear();
+        foreach (BossBar boss in bosses)
+        {
+            if (boss.owner == null || boss.current() <= 0f) continue;
+            into.Add(new BossState { name = boss.name, current = boss.current(), max = boss.max() });
+        }
+    }
+
     private RectTransform progressBar;
     private Image progressFill;
     private Text progressLabel;
@@ -103,8 +123,15 @@ public class PlayerHUDUI : MonoBehaviour
         int remaining = -1;
         int total = 0;
         float elapsed = 0f;
-        bool show = !shopLayout && currentWaveManager != null
-            && currentWaveManager.TryGetWaveProgress(out remaining, out total, out elapsed);
+        bool show = false;
+        if (!shopLayout && LanSync.IsRemoteClient)
+        {
+            show = LanSync.Instance != null && LanSync.Instance.TryGetWaveProgress(out remaining, out total, out elapsed);
+        }
+        else if (!shopLayout && currentWaveManager != null)
+        {
+            show = currentWaveManager.TryGetWaveProgress(out remaining, out total, out elapsed);
+        }
 
         progressBar.gameObject.SetActive(show);
         if (!show) return;
@@ -262,7 +289,7 @@ public class PlayerHUDUI : MonoBehaviour
         // --- FIM DA LIMPEZA ---
     }    
 
-    private void UpdateWaveCounter(string waveName)
+    public void UpdateWaveCounter(string waveName)
     {
         if (waveCounterText != null)
         {

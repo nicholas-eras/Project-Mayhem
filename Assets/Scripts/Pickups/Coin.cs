@@ -105,7 +105,8 @@ public class Coin : MonoBehaviour
                 if (!isCollected) // Garante que não foi coletada
                 {
                     isCollected = true;
-                    wallet.AddMoney(value);
+                    // No cliente a moeda é só imagem: o saldo vem do Host
+                    if (!LanSync.IsRemoteClient) wallet.AddMoney(value);
                     AudioManager.Instance.PlaySFX("Coin");
                     Destroy(gameObject);
                 }

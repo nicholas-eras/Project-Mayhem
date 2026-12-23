@@ -26,6 +26,7 @@ public class GameManager : MonoBehaviour
     public ulong[] LastLobbyClientIds { get; set; } = null;
 
     private bool isGameOver = false; // Flag interna para evitar múltiplas chamadas
+    public bool IsGameOver => isGameOver;
     private bool isRetrying = false; // Flag de segurança para evitar re-trigger do Game Over
     private WaveManager currentWaveManager; // Referência ao WaveManager da cena
 
@@ -148,6 +149,8 @@ public class GameManager : MonoBehaviour
     {
         Debug.Log($"[GameManager] !! TriggerGameOverFromPlayerManager CHAMADO !! -> isGameOver={isGameOver}, isRetrying={isRetrying}");
 
+        if (LanSync.IsRemoteClient) return; // Fim de jogo é decidido pelo Host
+
         if (isGameOver || isRetrying)
         {
             Debug.LogWarning("[GameManager] ...Chamada de Game Over IGNORADA.");
@@ -185,7 +188,7 @@ public class GameManager : MonoBehaviour
     /// </summary>
     public void TriggerVictory()
     {
-        if (isGameOver) return;
+        if (isGameOver || LanSync.IsRemoteClient) return;
         isGameOver = true;
         Time.timeScale = 0f; 
 

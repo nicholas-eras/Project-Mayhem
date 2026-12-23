@@ -28,8 +28,9 @@ public class LootDropper : MonoBehaviour
     public void DropLoot()
     {
         // Passa por cada tipo de drop na nossa tabela.
-        foreach (var drop in lootTable)
+        for (int index = 0; index < lootTable.Count; index++)
         {
+            LootDrop drop = lootTable[index];
             // Rola um "dado" para ver se este drop acontece.
             if (Random.value <= drop.dropChance)
             {
@@ -40,6 +41,7 @@ public class LootDropper : MonoBehaviour
                 {
                     // Cria a moeda na posição do inimigo.
                     Instantiate(drop.coinPrefab, transform.position, Quaternion.identity);
+                    LanSync.SendCoin(this, index);
                 }
             }
         }

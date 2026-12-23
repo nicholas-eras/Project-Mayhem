@@ -58,9 +58,13 @@ public class WaveManager : MonoBehaviour
     [SerializeField] private int extraEnemiesPerPlayer = 1;
     [SerializeField] private float healthMultiplierPerPlayer = 0.1f;
 
+    /// <summary>Onda da cena atual (nulo fora de um mapa).</summary>
+    public static WaveManager Current { get; private set; }
+    /// <summary>Sobe a cada início ou repetição de onda; os clientes usam para resetar.</summary>
+    public static int Serial { get; private set; }
+    public static string CurrentWaveName { get; private set; } = "";
+
     private int currentWaveIndex = -1;
-    private Transform playerInstance;
-    private Vector3 playerStandardSpawnPosition = Vector3.zero;
     private Vector3 playerBossSpawnPosition = Vector3.zero;
     private GameObject currentBossInstance = null;
     private GameSceneManager gameSceneManager; 
@@ -73,17 +77,24 @@ public class WaveManager : MonoBehaviour
     private float waveStartTime;
 
     
+    void Awake()
+    {
+        CurrentWaveName = "";
+    }
+
     void Start()
     {
-        if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening && !NetworkManager.Singleton.IsServer)
+        if (LanSync.IsRemoteClient)
         {
+            if (bossHealthUI != null) bossHealthUI.SetActive(false);
             Debug.Log("[WaveManager] Eu sou um Cliente. A desativar a lógica de spawn.");
             this.enabled = false; // Desativa o script (para de correr Updates, etc.)
             return; // Para a execução do Start()
         }
 
+        Current = this;
         currentWaveIndex = Mathf.Clamp(startOnWave - 1, -1, waves.Count - 1);
-        FindAndSetPlayerSpawnPoints();
+        FindBossSpawnPoint();
         gameSceneManager = FindObjectOfType<GameSceneManager>();
 
         if (UpgradeManager.Instance == null)
@@ -92,33 +103,29 @@ public class WaveManager : MonoBehaviour
         HandleShopClosed();
     }
 
-    private void FindAndSetPlayerSpawnPoints()
+    private void FindBossSpawnPoint()
     {
-        PlayerSpawn[] spawns = FindObjectsOfType<PlayerSpawn>();
-
-        if (spawns.Length == 0)
+        foreach (PlayerSpawn spawn in FindObjectsOfType<PlayerSpawn>())
         {
-            Debug.LogWarning("WaveManager: Nenhum PlayerSpawn.cs encontrado.");
+            if (!spawn.isBossSpawnPoint) continue;
+            playerBossSpawnPosition = spawn.transform.position;
             return;
         }
+        Debug.LogWarning("WaveManager: Nenhum PlayerSpawn de boss encontrado.");
+    }
 
-        bool standardFound = false;
-        bool bossFound = false;
-        foreach (PlayerSpawn spawn in spawns)
+    // Cada agente volta ao próprio ponto de início (ou em volta do ponto da arena do chefe)
+    private void ResetAgentsToRoundStart(bool bossArena)
+    {
+        Vector3[] offsets = { Vector3.zero, Vector3.right, Vector3.left, Vector3.down };
+        var team = FindObjectsOfType<AgentManager>(true).OrderBy(a => a.name).ToArray();
+
+        for (int i = 0; i < team.Length; i++)
         {
-            if (spawn.isBossSpawnPoint)
-            {
-                playerBossSpawnPosition = spawn.transform.position;
-                bossFound = true;
-            }
-            else
-            {
-                playerStandardSpawnPosition = spawn.transform.position;
-                standardFound = true;
-            }
+            team[i].ResetToSpawn(bossArena
+                ? playerBossSpawnPosition + offsets[i % offsets.Length] * 0.8f
+                : team[i].SpawnPosition);
         }
-        if (!standardFound) Debug.LogWarning("WaveManager: Nenhum PlayerSpawn padrão encontrado.");
-        if (!bossFound) Debug.LogWarning("WaveManager: Nenhum PlayerSpawn de boss encontrado.");
     }
 
     void OnEnable()
@@ -245,6 +252,11 @@ public class WaveManager : MonoBehaviour
         }
     }
 
+    private void OnDestroy()
+    {
+        if (Current == this) Current = null;
+    }
+
     private void ResurrectAllPlayers()
     {
         PlayerTargetable[] playersToReset = FindObjectsOfType<PlayerTargetable>(true);
@@ -326,21 +338,7 @@ public class WaveManager : MonoBehaviour
 
         Wave currentWave = waves[currentWaveIndex];
 
-        // Busca o jogador local
-        if (playerInstance == null)
-        {
-            playerInstance = FindLocalPlayer();
-        }
-
-        if (playerInstance != null)
-        {
-            Vector3 targetPosition = currentWave.useBossPlayerSpawn ? playerBossSpawnPosition : playerStandardSpawnPosition;
-            playerInstance.position = targetPosition;
-        }
-        else
-        {
-            Debug.LogWarning("Não foi possível encontrar o jogador local para posicionar.");
-        }
+        ResetAgentsToRoundStart(currentWave.useBossPlayerSpawn);
 
         // --- LÓGICA DA UI ATUALIZADA ---
         bool isGreaterBossWave = currentWave.enemyGroups.Any(group => group.isGreaterBoss);
@@ -359,7 +357,9 @@ public class WaveManager : MonoBehaviour
         
        
         Debug.Log($"[WaveManager] ...Invocando evento OnNewWaveStarted (Onda: {currentWave.waveName})");
-        OnNewWaveStarted?.Invoke(string.IsNullOrWhiteSpace(currentWave.waveName) ? $"Onda {currentWaveIndex + 1}" : currentWave.waveName);
+        CurrentWaveName = string.IsNullOrWhiteSpace(currentWave.waveName) ? $"Onda {currentWaveIndex + 1}" : currentWave.waveName;
+        Serial++;
+        OnNewWaveStarted?.Invoke(CurrentWaveName);
         
         // Mesma conta que SpawnEnemyGroup faz
         plannedSpawns = currentWave.enemyGroups.Sum(group => group.isBossGroup ? 1
@@ -417,20 +417,6 @@ public class WaveManager : MonoBehaviour
             Debug.LogError("UpgradeManager.Instance é nulo. Pulando tela de Upgrade.");
             HandleShopClosed();
         }
-    }
-
-    private Transform FindLocalPlayer()
-    {
-        var agents = FindObjectsOfType<AgentManager>();
-        foreach (var agent in agents)
-        {
-            if (agent != null && agent.IsOwner && !agent.IsPlayerBot())
-            {
-                return agent.transform;
-            }
-        }
-        Debug.LogWarning("[WaveManager] Não foi possível encontrar o jogador local!");
-        return null;
     }
 
     private void HandleShopClosed()
@@ -545,7 +531,7 @@ public class WaveManager : MonoBehaviour
             Debug.LogWarning($"[WaveManager] !! Um BossHealthLinker (ID: {newLinker.GetInstanceID()}) foi encontrado no prefab spawnado!");
             
             BossHealthLinker linker = newLinker;
-            PlayerHUDUI.TrackBoss(linker, "Wall of Flesh", () => linker.CurrentHealth, () => linker.initialTotalHealth);
+            PlayerHUDUI.TrackBoss(linker, PlayerHUDUI.WallBossName, () => linker.CurrentHealth, () => linker.initialTotalHealth);
         }
         // --- FIM DA NOVA LÓGICA DE CONEXÃO ---
 

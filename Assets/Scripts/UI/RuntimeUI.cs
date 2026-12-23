@@ -62,6 +62,24 @@ public static class RuntimeUI
         return text;
     }
 
+    public static InputField CreateInputField(Transform parent, string placeholder, Vector2 anchor, Vector2 position, Vector2 size)
+    {
+        var go = new GameObject(placeholder, typeof(Image), typeof(InputField));
+        go.transform.SetParent(parent, false);
+        go.GetComponent<Image>().color = new Color(0.12f, 0.12f, 0.16f, 0.95f);
+        Place(go.GetComponent<RectTransform>(), anchor, position, size);
+
+        var center = new Vector2(0.5f, 0.5f);
+        Text value = CreateText(go.transform, "", center, Vector2.zero, size - new Vector2(12, 8));
+        value.resizeTextForBestFit = false; // O InputField calcula o cursor pelo tamanho fixo
+        value.supportRichText = false;
+
+        var field = go.GetComponent<InputField>();
+        field.textComponent = value;
+        field.characterLimit = 15; // Um IPv4
+        return field;
+    }
+
     private static Material readableMaterial;
 
     /// <summary>

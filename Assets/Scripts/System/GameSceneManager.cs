@@ -40,6 +40,7 @@ public class GameSceneManager : MonoBehaviour
         // Encontra e ordena os pontos de spawn
         PlayerSpawn[] foundPoints = FindObjectsOfType<PlayerSpawn>();
         spawnPoints = foundPoints
+            .Where(p => !p.isBossSpawnPoint) // O ponto da arena do chefe não é vaga de início
             .OrderBy(p => p.name)
             .Select(p => p.transform)
             .ToList();
@@ -82,11 +83,7 @@ public class GameSceneManager : MonoBehaviour
                 return; // <-- PONTO DE FALHA SILENCIOSA #2
             }
             
-            Debug.Log("[GameSceneManager] Prefab OK. A chamar SpawnPlayersAndBots().");
-            SpawnPlayersAndBots();
-            
-            Debug.Log("[GameSceneManager] A chamar NotifyPlayersSpawned() (que ativará o sinalizador).");
-            StartCoroutine(NotifyPlayersSpawned());
+            StartCoroutine(SpawnWhenClientsReady());
         }
         else
         {
@@ -105,13 +102,36 @@ public class GameSceneManager : MonoBehaviour
         }
     }
 
-    // *** NOVO: Corrotina para notificar que todos os jogadores foram spawnados ***
-    private IEnumerator NotifyPlayersSpawned()
+    // Objetos criados enquanto um cliente ainda troca de cena se perdem: espera todos (até 15s)
+    private IEnumerator SpawnWhenClientsReady()
     {
+        float timeout = Time.realtimeSinceStartup + 15f;
+        while (LanSync.Instance != null && !LanSync.Instance.AllClientsLoaded()
+            && Time.realtimeSinceStartup < timeout)
+        {
+            yield return null;
+        }
+
+        SpawnPlayersAndBots();
         AllPlayersSpawned = true;
         Debug.Log("[GameSceneManager] SINALIZADOR 'AllPlayersSpawned' ATIVADO.");
-        yield return null;
     }
+
+    /// <summary>Cria a barra de vida só se o alvo ainda não tiver uma.</summary>
+    public void EnsureHealthBarFor(HealthSystem target)
+    {
+        if (barTargets.TryGetValue(target, out FollowTargetUI bar) && bar != null) return;
+
+        foreach (FollowTargetUI existing in FindObjectsOfType<FollowTargetUI>(true))
+        {
+            if (existing.target != target.transform) continue;
+            barTargets[target] = existing;
+            return;
+        }
+        SpawnHealthBarFor(target);
+    }
+
+    private readonly Dictionary<HealthSystem, FollowTargetUI> barTargets = new Dictionary<HealthSystem, FollowTargetUI>();
 
     /// <summary>
     /// (APENAS HOST) Spawna o Jogador Host e quaisquer Bots definidos no LobbyData.
@@ -133,10 +153,11 @@ public class GameSceneManager : MonoBehaviour
             switch (state)
             {
                 case SlotState.Human:
-                    if (i == 0) // Assume Host
+                    // O slot 0 é sempre o Host; os demais, o cliente que ocupou a vaga no lobby
+                    ulong clientId = i == 0 ? NetworkManager.Singleton.LocalClientId : LobbyData.ClientIds[i];
+                    if (NetworkManager.Singleton.ConnectedClientsIds.Contains(clientId))
                     {
-                        ulong hostClientId = NetworkManager.Singleton.LocalClientId;
-                        SpawnPlayerObject(hostClientId, skinId, spawnPoint, i);
+                        SpawnPlayerObject(clientId, skinId, spawnPoint, i);
                     }
                     break;
 
@@ -191,7 +212,7 @@ public class GameSceneManager : MonoBehaviour
 
     private void SpawnPlayerObject(ulong clientId, int skinID, Transform spawnPoint, int slotIndex)
     {
-        GameObject playerGO = Instantiate(playerAgentPrefab, spawnPoint.position, spawnPoint.rotation);
+        GameObject playerGO = Instantiate(playerAgentPrefab, SlotPosition(spawnPoint, slotIndex), spawnPoint.rotation);
         NetworkObject netObj = playerGO.GetComponent<NetworkObject>();
 
         if (netObj != null)
@@ -235,7 +256,7 @@ public class GameSceneManager : MonoBehaviour
 
 private void SpawnBotObject(int skinID, Transform spawnPoint, int slotIndex)
 {
-    GameObject botGO = Instantiate(playerAgentPrefab, spawnPoint.position, spawnPoint.rotation);
+    GameObject botGO = Instantiate(playerAgentPrefab, SlotPosition(spawnPoint, slotIndex), spawnPoint.rotation);
     NetworkObject netObj = botGO.GetComponent<NetworkObject>();
 
         if (netObj != null)
@@ -304,16 +325,10 @@ private void SpawnBotObject(int skinID, Transform spawnPoint, int slotIndex)
             return null;
         }
 
-        // Se temos spawn points suficientes, usa o correspondente ao índice
-        if (index < spawnPoints.Count)
-        {
-            return spawnPoints[index];
-        }
-        else
-        {
-            // Se não há spawn point suficiente, usa o primeiro disponível
-            Debug.LogWarning($"[GameSceneManager] Slot {index} não tem spawn point específico. Usando {spawnPoints[0].name}");
-            return spawnPoints[0];
-        }
+        return spawnPoints[index % spawnPoints.Count];
     }
+
+    // Com menos pontos que jogadores, quem repete um ponto nasce ao lado, não em cima
+    private Vector3 SlotPosition(Transform spawnPoint, int index) =>
+        spawnPoint.position + Vector3.right * (0.8f * (index / spawnPoints.Count));
 }

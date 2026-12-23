@@ -1,4 +1,5 @@
 using UnityEngine;
+using Unity.Netcode;
 
 public class Projectile : MonoBehaviour
 {
@@ -18,10 +19,15 @@ public class Projectile : MonoBehaviour
     [SerializeField] private bool destroyOnCollision = true;
 
     private Rigidbody2D rb;
+    private NetworkObject networkObject;
+
+    // Projétil que o Host replicou pela rede: no cliente é só imagem
+    private bool IsReplica => networkObject != null && networkObject.IsSpawned && LanSync.IsRemoteClient;
 
     void Awake()
     {
         rb = GetComponent<Rigidbody2D>();
+        networkObject = GetComponent<NetworkObject>();
     }
 
     // FUNÇÕES DE CONFIGURAÇÃO (EXISTENTES)
@@ -39,6 +45,8 @@ public class Projectile : MonoBehaviour
 
     void Start()
     {
+        if (IsReplica) return; // Movido e destruído pelo Host
+
         if (rb != null)
         {
             rb.velocity = transform.right * speed;
@@ -52,6 +60,8 @@ public class Projectile : MonoBehaviour
     // FUNÇÃO DE COLISÃO
     void OnTriggerEnter2D(Collider2D other)
     {
+        if (IsReplica) return;
+
         // 1. LÓGICA DO PLAYER ATINGINDO INIMIGOS
         if (other.CompareTag("Enemy"))
         {

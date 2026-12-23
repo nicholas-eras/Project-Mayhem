@@ -1,6 +1,8 @@
 using UnityEngine;
 using Unity.Netcode; // Essencial para qualquer script de rede
 
+using Unity.Netcode.Components;
+
 /// <summary>
 /// O "cérebro" do prefab de jogador/bot (PlayerAgent).
 /// Gerencia qual controle está ativo (Humano ou IA), qual skin está sendo exibida,
@@ -46,6 +48,52 @@ public class AgentManager : NetworkBehaviour
     // --- VARIÁVEIS LOCAIS ---
     private const string SKIN_PREF_KEY = "Player_ChosenSkinID"; // Chave do PlayerPrefs para skin escolhida
     private bool isSinglePlayer = false; // Flag para saber se foi spawnado pelo SinglePlayerManager
+
+    // --- SPAWN DA RODADA ---
+
+    /// <summary>Onde este agente começa cada onda.</summary>
+    public Vector3 SpawnPosition { get; private set; }
+
+    /// <summary>Onde foi colocado no último reset (o ponto próprio ou a arena do chefe).</summary>
+    public Vector3 RoundStartPosition { get; private set; }
+
+    private Rigidbody2D body;
+
+    void Awake()
+    {
+        SpawnPosition = RoundStartPosition = transform.position;
+        body = GetComponent<Rigidbody2D>();
+
+        // A posição é sincronizada pelo LanSync (o cliente precisa mover o próprio agente);
+        // o NetworkTransform só aceita escrita do servidor.
+        if (TryGetComponent(out NetworkTransform networkTransform))
+        {
+            networkTransform.SyncPositionX = false;
+            networkTransform.SyncPositionY = false;
+            networkTransform.SyncPositionZ = false;
+        }
+    }
+
+    public void MoveTo(Vector2 position)
+    {
+        transform.position = new Vector3(position.x, position.y, transform.position.z);
+        if (body != null)
+        {
+            body.position = position;
+            body.velocity = Vector2.zero;
+        }
+    }
+
+    /// <summary>Volta ao início da rodada, sem velocidade nem decisões da onda anterior.</summary>
+    public void ResetToSpawn(Vector2 position)
+    {
+        RoundStartPosition = position;
+        MoveTo(position);
+        if (body != null) body.angularVelocity = 0f;
+        if (botControl != null) botControl.ResetState();
+        if (playerControl != null) playerControl.ResetState();
+        if (LanSync.Instance != null) LanSync.Instance.ForgetPosition(this);
+    }
 
     // --- SETUP DE REDE ---
 
@@ -164,10 +212,6 @@ public class AgentManager : NetworkBehaviour
 
             // Garante que o PlayerController esteja ativo (OnControllerChanged já faz isso, mas é uma segurança extra)
             if (playerControl != null) playerControl.enabled = true;
-
-            // Pede ao Servidor para usar a Skin escolhida no Lobby (lida do PlayerPrefs)
-            int chosenSkinID = PlayerPrefs.GetInt(SKIN_PREF_KEY, 0);
-            RequestSkinServerRpc(chosenSkinID);
         }
     }
 
@@ -341,21 +385,6 @@ private int temporarySkinID = 0;
         if (!IsServer) return;
 
         IsBot.Value = isBot;
-        SkinID.Value = skinID;
-    }
-
-    /// <summary>
-    /// (APENAS CLIENTE/OWNER) Usado por um jogador Humano (IsOwner == true) para pedir
-    /// uma mudança de skin ao Servidor. O Cliente "pede", o Servidor "executa" a mudança,
-    /// que é então replicada para todos via NetworkVariable.
-    /// </summary>
-    [ServerRpc] // Indica que esta função é chamada pelo Cliente mas executa no Servidor
-    public void RequestSkinServerRpc(int skinID)
-    {
-        // O Servidor pode adicionar validações aqui (ex: checar se a skin está destravada)
-
-        // O Servidor atualiza a NetworkVariable. A mudança será enviada
-        // automaticamente para todos os clientes, e o OnValueChanged() fará o resto.
         SkinID.Value = skinID;
     }
 }

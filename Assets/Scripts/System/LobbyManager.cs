@@ -228,10 +228,13 @@ public class LobbyManager : NetworkBehaviour
     private void ChangeSkinServerRpc(int slotIndex, int newSkinID, ServerRpcParams rpcParams = default)
     {
         ulong senderClientId = rpcParams.Receive.SenderClientId;
+        if (slotIndex < 0 || slotIndex >= networkSlots.Count) return;
         LobbySlotData currentData = networkSlots[slotIndex];
 
-        // Validação: O Host controla bots, ou o Cliente controla seu próprio slot
-        if ((IsHost && currentData.State == SlotState.Bot) || currentData.ClientId == senderClientId)
+        // Validação: só o Host mexe nos bots; cada humano só no próprio slot
+        bool hostBot = senderClientId == NetworkManager.ServerClientId && currentData.State == SlotState.Bot;
+        bool ownSlot = currentData.State == SlotState.Human && currentData.ClientId == senderClientId;
+        if (hostBot || ownSlot)
         {
             currentData.SkinID = newSkinID;
             networkSlots[slotIndex] = currentData; // Atualiza a lista, sincronizando para todos
@@ -307,7 +310,21 @@ public class LobbyManager : NetworkBehaviour
                 return; // Achou um slot
             }
         }
-        // TODO: Tratar lobby cheio (chutar o cliente?)
+        // Dois podem ser aprovados ao mesmo tempo disputando a última vaga
+        NetworkManager.Singleton.DisconnectClient(clientId, "Lobby cheio (4 jogadores e bots).");
+    }
+
+    /// <summary>Há vaga para mais um humano?</summary>
+    public bool HasFreeSlot
+    {
+        get
+        {
+            for (int i = 1; i < networkSlots.Count; i++)
+            {
+                if (networkSlots[i].State == SlotState.Empty) return true;
+            }
+            return false;
+        }
     }
 
     private void HandleClientDisconnect(ulong clientId)
@@ -353,6 +370,7 @@ public class LobbyManager : NetworkBehaviour
 
         LobbyData.SlotStates = currentStates;
         LobbyData.SkinIDs = currentSkinIDs;
+        LobbyData.ClientIds = currentClientIds;
 
         if (GameManager.Instance != null)
         {
